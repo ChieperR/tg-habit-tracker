@@ -55,8 +55,13 @@ vi.mock('../db/index.js', () => ({
         }),
     },
     freezeUsage: {
-      findMany: async ({ where }: { where: { userId: number; date: { lte: string } } }) =>
-        db.freezes.filter((f) => f.userId === where.userId && f.date <= where.date.lte),
+      findMany: async ({ where }: { where: { userId: number; date: { gte?: string; lte: string } } }) =>
+        db.freezes.filter(
+          (f) =>
+            f.userId === where.userId &&
+            (where.date.gte === undefined || f.date >= where.date.gte) &&
+            f.date <= where.date.lte
+        ),
     },
   },
 }));
@@ -215,5 +220,20 @@ describe('getWeeklyData: заморозки', () => {
     const { text } = await getWeeklyData(1, '2026-11-23', 180);
     expect(text).toContain('📚 Anki (Ежедневно)\n`🧊🧊🟢🧊🧊🔴⚪`');
     expect(text).toContain('🌇 Evening Routine (Ежедневно)\n`🔴🔴🔴🔴🔴🔴⚪`');
+  });
+
+  it('серия через границу недели: суббота 🟢, воскресенье и понедельник заморожены', async () => {
+    db.logs = db.logs.filter((l) => !(l.habitId === 1 && l.date === '2026-11-22'));
+    db.freezes.push({ userId: 1, date: '2026-11-22' });
+    const { text } = await getWeeklyData(1, '2026-11-23', 180);
+    expect(text).toContain('📚 Anki (Ежедневно)\n`🧊🧊🟢🧊🧊🔴⚪`');
+  });
+
+  it('🧊 и до дня создания, если серию начала отметка задним числом', async () => {
+    db.habits = [habit(1, 'Anki', '📚', '2026-11-27')];
+    db.logs = [{ habitId: 1, date: '2026-11-24', completed: true }];
+    db.freezes = [{ userId: 1, date: '2026-11-25' }, { userId: 1, date: '2026-11-26' }];
+    const { text } = await getWeeklyData(1, '2026-11-23', 180);
+    expect(text).toContain('📚 Anki (Ежедневно)\n`⏸️🟢🧊🧊🔴🔴⚪`');
   });
 });

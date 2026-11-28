@@ -164,7 +164,8 @@ export const calculatePerHabitStreak = (
   let pendingFrozen = 0;
   const cursor = parse(endDate, 'yyyy-MM-dd', new Date());
 
-  for (let i = 0; i < maxDays; i++) {
+  let i = 0;
+  for (; i < maxDays; i++) {
     const cursorStr = format(cursor, 'yyyy-MM-dd');
     if (cursorStr < startDate) break;
 
@@ -184,7 +185,8 @@ export const calculatePerHabitStreak = (
     cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
 
-  return streak;
+  // Глубина поиска кончилась без обрыва: что ниже, неизвестно, freeze-дни не отбрасываем.
+  return i === maxDays ? streak + pendingFrozen : streak;
 };
 
 /**

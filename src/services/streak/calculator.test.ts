@@ -181,6 +181,11 @@ describe('calculatePerHabitStreak', () => {
     expect(calculatePerHabitStreak(h, logs, [], '2026-01-10', { maxDays: 2 })).toBe(2);
   });
 
+  it('граница maxDays — не обрыв: freeze-дни у границы не отбрасываются', () => {
+    const logs = [log(1, '2026-01-01')];
+    expect(calculatePerHabitStreak(h, logs, [freeze('2026-01-02'), freeze('2026-01-03')], '2026-01-03', { maxDays: 2 })).toBe(2);
+  });
+
   it('не уходит раньше startDate', () => {
     expect(calculatePerHabitStreak(h, [log(1, '2026-01-01')], [], '2026-01-01')).toBe(1);
   });

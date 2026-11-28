@@ -123,12 +123,12 @@ export const computeWeekStates = (
       states.push('future');
     } else if (completed) {
       states.push('done');
+    } else if (frozen && due) {
+      // Freeze продлил стрик привычки (может быть и до createdAt, если серия начата backdated-отметкой)
+      states.push('frozen');
     } else if (dateStr < habitCreatedDate) {
       // День до создания привычки — не могло быть выполнено
       states.push('off');
-    } else if (frozen && due) {
-      // День покрыт freeze — отображаем 🧊 (только если был due для этой привычки)
-      states.push('frozen');
     } else if (due) {
       states.push('missed');
     } else {
