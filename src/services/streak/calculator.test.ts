@@ -154,6 +154,28 @@ describe('calculatePerHabitStreak', () => {
     expect(calculatePerHabitStreak(inactive, [log(1, '2026-01-05')], [], '2026-01-05')).toBe(0);
   });
 
+  it('отметка → заморозка → заморозка = 3', () => {
+    const freezes = [freeze('2026-01-04'), freeze('2026-01-05')];
+    expect(calculatePerHabitStreak(h, [log(1, '2026-01-03')], freezes, '2026-01-05')).toBe(3);
+    expect(calculatePerHabitStreak(h, [log(1, '2026-01-03')], freezes, '2026-01-06', { lenientToday: true })).toBe(3);
+  });
+
+  it('заморозки без отметки ниже по серии стрик не создают', () => {
+    // последняя отметка давно, заморозки за два последних дня закрыли пропуски другой привычки
+    const abandoned = daily(62, '2026-02-01');
+    const logs = [log(62, '2026-08-02'), log(1, '2026-11-25')];
+    const freezes = [freeze('2026-11-26'), freeze('2026-11-27')];
+    expect(calculatePerHabitStreak(abandoned, logs, freezes, '2026-11-27')).toBe(0);
+    expect(calculatePerHabitStreak(abandoned, logs, freezes, '2026-11-28', { lenientToday: true })).toBe(0);
+    // отметка сегодня начинает серию с 1, а не с 3
+    expect(calculatePerHabitStreak(abandoned, [...logs, log(62, '2026-11-28')], freezes, '2026-11-28')).toBe(1);
+  });
+
+  it('заморозки перед первой отметкой серии не считаются', () => {
+    const logs = [log(1, '2026-01-05'), log(1, '2026-01-06')];
+    expect(calculatePerHabitStreak(h, logs, [freeze('2026-01-03'), freeze('2026-01-04')], '2026-01-06')).toBe(2);
+  });
+
   it('maxDays ограничивает глубину', () => {
     const logs = Array.from({ length: 10 }, (_, i) => log(1, `2026-01-${String(i + 1).padStart(2, '0')}`));
     expect(calculatePerHabitStreak(h, logs, [], '2026-01-10', { maxDays: 2 })).toBe(2);
@@ -182,6 +204,19 @@ describe('calculatePerHabitMaxStreak', () => {
 
   it('пустые логи → 0', () => {
     expect(calculatePerHabitMaxStreak(h, [], [], '2026-01-10')).toBe(0);
+  });
+
+  it('отметка → заморозка → заморозка = 3', () => {
+    expect(
+      calculatePerHabitMaxStreak(h, [log(1, '2026-01-03')], [freeze('2026-01-04'), freeze('2026-01-05')], '2026-01-06')
+    ).toBe(3);
+  });
+
+  it('заморозки без отметки не начинают серию', () => {
+    const logs = [log(1, '2026-01-01'), log(1, '2026-01-05'), log(1, '2026-01-06')];
+    const freezes = [freeze('2026-01-03'), freeze('2026-01-04'), freeze('2026-01-08'), freeze('2026-01-09'), freeze('2026-01-10')];
+    expect(calculatePerHabitMaxStreak(h, logs, freezes, '2026-01-10')).toBe(2);
+    expect(calculatePerHabitMaxStreak(h, [], freezes, '2026-01-10')).toBe(0);
   });
 
   it('неактивная → 0', () => {

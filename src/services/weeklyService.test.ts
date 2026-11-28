@@ -20,7 +20,11 @@ type HabitWhere = {
   OR: Array<{ isActive: boolean; deletedDate?: { gte: string } }>;
 };
 
-const db = vi.hoisted(() => ({ habits: [] as MockHabit[], logs: [] as MockLog[] }));
+const db = vi.hoisted(() => ({
+  habits: [] as MockHabit[],
+  logs: [] as MockLog[],
+  freezes: [] as Array<{ userId: number; date: string }>,
+}));
 
 const matchesWhere = (h: MockHabit, where: HabitWhere): boolean =>
   h.userId === where.userId &&
@@ -36,9 +40,13 @@ vi.mock('../db/index.js', () => ({
       findMany: async ({ where }: { where: HabitWhere }) => db.habits.filter((h) => matchesWhere(h, where)),
     },
     habitLog: {
-      findMany: async ({ where }: { where: { habitId: { in: number[] }; date: { gte: string; lte: string } } }) =>
+      findMany: async ({ where }: { where: { habitId: { in: number[] }; date: { gte?: string; lte: string } } }) =>
         db.logs.filter(
-          (l) => where.habitId.in.includes(l.habitId) && l.completed && l.date >= where.date.gte && l.date <= where.date.lte
+          (l) =>
+            where.habitId.in.includes(l.habitId) &&
+            l.completed &&
+            (where.date.gte === undefined || l.date >= where.date.gte) &&
+            l.date <= where.date.lte
         ),
       groupBy: async ({ where }: { where: { habitId: { in: number[] } } }) =>
         where.habitId.in.map((habitId) => {
@@ -46,7 +54,10 @@ vi.mock('../db/index.js', () => ({
           return { habitId, _min: { date: dates[0] ?? null } };
         }),
     },
-    freezeUsage: { findMany: async () => [] },
+    freezeUsage: {
+      findMany: async ({ where }: { where: { userId: number; date: { lte: string } } }) =>
+        db.freezes.filter((f) => f.userId === where.userId && f.date <= where.date.lte),
+    },
   },
 }));
 
@@ -168,5 +179,41 @@ describe('getWeeklyData: удалённые привычки', () => {
     db.habits = [habit(1, 'Бег', '2026-01-12'), habit(2, 'Чтение', null)];
     const { rows } = await getWeeklyData(1, '2026-01-12', 180);
     expect(rows.map((r) => r.name)).toEqual(['Чтение']);
+  });
+});
+
+describe('getWeeklyData: заморозки', () => {
+  const habit = (id: number, name: string, emoji: string, createdAt: string): MockHabit => ({
+    id,
+    userId: 1,
+    name,
+    emoji,
+    frequencyType: 'daily',
+    frequencyDays: 1,
+    weekdays: null,
+    createdAt: toDate(createdAt),
+    isActive: true,
+    deletedDate: null,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-28T09:00:00Z'));
+    db.habits = [habit(1, 'Anki', '📚', '2026-06-01'), habit(62, 'Evening Routine', '🌇', '2026-02-01')];
+    db.logs = [
+      ...['16', '17', '18', '19', '20', '21', '22', '25'].map((d) => ({ habitId: 1, date: `2026-11-${d}`, completed: true })),
+      { habitId: 62, date: '2026-08-02', completed: true },
+    ];
+    db.freezes = ['23', '24', '26', '27'].map((d) => ({ userId: 1, date: `2026-11-${d}` }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    db.freezes = [];
+  });
+
+  it('🧊 только там, где заморозка продлила стрик привычки, в том числе начатый на прошлой неделе', async () => {
+    const { text } = await getWeeklyData(1, '2026-11-23', 180);
+    expect(text).toContain('📚 Anki (Ежедневно)\n`🧊🧊🟢🧊🧊🔴⚪`');
+    expect(text).toContain('🌇 Evening Routine (Ежедневно)\n`🔴🔴🔴🔴🔴🔴⚪`');
   });
 });

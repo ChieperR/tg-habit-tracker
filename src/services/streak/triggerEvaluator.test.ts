@@ -126,4 +126,29 @@ describe('evaluateEveningTrigger', () => {
     });
     expect(evaluateEveningTrigger(ctx).replacing).toBe('missed_3_days');
   });
+
+  it('заморозки не дают near_milestone привычкам, которые давно не отмечались', () => {
+    const logs: StreakHabitLog[] = [log(62, '2026-08-02'), log(146, '2026-10-06')];
+    for (let d = 1; d <= 25; d++) logs.push(log(1, `2026-11-${String(d).padStart(2, '0')}`));
+    const ctx = ctxOf({
+      habits: [daily(1, '2026-06-01'), daily(62, '2026-02-01'), daily(146, '2026-03-01')],
+      logs,
+      freezeUsages: [freeze('2026-11-26'), freeze('2026-11-27')],
+      todayDate: '2026-11-28',
+    });
+    const result = evaluateEveningTrigger(ctx);
+    expect(result.replacing).toBe('normal');
+    expect(result.overlays.some((o) => o.kind === 'near_milestone_habit' || o.kind === 'near_milestone_habit_summary')).toBe(false);
+  });
+
+  it('заморозка после отметки продлевает стрик привычки до near_milestone', () => {
+    const ctx = ctxOf({
+      habits: [daily(1, '2026-01-01')],
+      logs: [log(1, '2026-01-08')],
+      freezeUsages: [freeze('2026-01-09')],
+    });
+    expect(evaluateEveningTrigger(ctx).overlays).toContainEqual(
+      expect.objectContaining({ kind: 'near_milestone_habit', milestone: 3 })
+    );
+  });
 });
