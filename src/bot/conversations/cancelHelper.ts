@@ -1,4 +1,4 @@
-import { InlineKeyboard } from 'grammy';
+import { InlineKeyboard, type Context } from 'grammy';
 import type { BotConversation } from '../../types/index.js';
 
 /**
@@ -19,6 +19,20 @@ export const cancelConversationKeyboard = (): InlineKeyboard =>
   new InlineKeyboard().text('❌ Отмена', CANCEL_CONVERSATION_CB);
 
 /**
+ * Ответ на «❌ Отмена»: тост и удаление сообщения с вопросом, чтобы в чате не
+ * оставалась мёртвая кнопка. Сообщения старше 48 часов бот удалить не может —
+ * тогда с него хотя бы снимается кнопка.
+ */
+export const closeCancelledPrompt = async (ctx: Context): Promise<void> => {
+  await ctx.answerCallbackQuery('❌ Отменено').catch(() => undefined);
+  try {
+    await ctx.deleteMessage();
+  } catch {
+    await ctx.editMessageReplyMarkup().catch(() => undefined);
+  }
+};
+
+/**
  * Ждёт от юзера либо текст (тогда возвращает строку), либо нажатие на
  * кнопку «❌ Отмена» (тогда возвращает null). Прочие update'ы игнорируются
  * — цикл продолжается.
@@ -35,15 +49,7 @@ export const waitTextOrCancel = async (
   while (true) {
     const next = await conversation.wait();
     if (next.callbackQuery?.data === CANCEL_CONVERSATION_CB) {
-      await next.answerCallbackQuery('❌ Отменено');
-      // Удаляем сообщение с кнопкой «Отмена», чтобы в истории чата не
-      // оставалась мёртвая кнопка после отмены.
-      try {
-        await next.deleteMessage();
-      } catch {
-        // Если сообщение уже удалено или слишком старое — Telegram кинет
-        // ошибку, не критично.
-      }
+      await closeCancelledPrompt(next);
       return null;
     }
     const text = next.message?.text ?? next.message?.caption;
