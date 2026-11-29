@@ -13,6 +13,13 @@ import { sendAdminMessage } from '../services/feedbackTransport.js';
 let isRunning = false;
 
 /**
+ * node-cron опрашивает часы раз в секунду и без этого флага запускает задачу,
+ * только если опрос попал ровно в нужную секунду. Опрос понемногу запаздывает,
+ * и изредка секунда :00 проскакивает — тогда пропадает весь запуск.
+ */
+const CRON_OPTIONS = { recoverMissedExecutions: true };
+
+/**
  * Форматирует ежедневный отчёт для отправки администратору
  */
 const formatDailyReportMessage = (report: Awaited<ReturnType<typeof getDailyReport>>): string => {
@@ -48,7 +55,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
     } finally {
       isRunning = false;
     }
-  });
+  }, CRON_OPTIONS);
 
   // Ежедневный снапшот аналитики в 00:05 UTC
   cron.schedule('5 0 * * *', async () => {
@@ -60,7 +67,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
     } catch (error) {
       console.error('[analytics] Ошибка ежедневного снапшота:', error);
     }
-  });
+  }, CRON_OPTIONS);
 
   // Авто-применение freeze для всех юзеров с пропущенным вчерашним днём.
   // Запускается раз в час — таким образом покрывает все часовые пояса
@@ -72,7 +79,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
     } catch (error) {
       console.error('[freeze-cron] Ошибка авто-применения freeze:', error);
     }
-  });
+  }, CRON_OPTIONS);
 
   console.log('⏰ Планировщик напоминаний запущен');
 };
