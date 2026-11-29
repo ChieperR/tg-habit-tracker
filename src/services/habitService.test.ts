@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { deleteHabit, nextMarkCount } from './habitService.js';
+import { createHabit, deleteHabit, nextMarkCount } from './habitService.js';
 
-const calls = vi.hoisted(() => ({ updateMany: [] as unknown[] }));
+const calls = vi.hoisted(() => ({ updateMany: [] as unknown[], create: [] as Array<{ data: { timesPerDay: number } }> }));
 
 vi.mock('../db/index.js', () => ({
   prisma: {
@@ -10,9 +10,24 @@ vi.mock('../db/index.js', () => ({
         calls.updateMany.push(args);
         return { count: 1 };
       },
+      create: async (args: { data: { timesPerDay: number } }) => {
+        calls.create.push(args);
+        return args.data;
+      },
     },
   },
 }));
+
+describe('createHabit', () => {
+  it('сколько раз в день: по умолчанию 1, больше максимума не бывает', async () => {
+    calls.create.length = 0;
+    const base = { name: 'Таблетки', emoji: '💊', frequencyType: 'daily' as const, userId: 1 };
+    await createHabit(base);
+    await createHabit({ ...base, timesPerDay: 2 });
+    await createHabit({ ...base, timesPerDay: 9 });
+    expect(calls.create.map((c) => c.data.timesPerDay)).toEqual([1, 2, 5]);
+  });
+});
 
 describe('deleteHabit', () => {
   beforeEach(() => {

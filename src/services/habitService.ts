@@ -29,6 +29,7 @@ export const createHabit = async (input: CreateHabitInput): Promise<Habit> => {
       frequencyType: input.frequencyType,
       frequencyDays: input.frequencyDays ?? 1,
       weekdays: input.weekdays ?? null,
+      timesPerDay: Math.min(Math.max(Math.trunc(input.timesPerDay ?? 1), 1), MAX_TIMES_PER_DAY),
       userId: input.userId,
     },
   });

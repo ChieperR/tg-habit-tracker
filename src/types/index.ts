@@ -45,6 +45,8 @@ export type CreateHabitInput = {
   frequencyDays?: number;
   /** Дни недели (для weekdays), например "1,3,5" */
   weekdays?: string;
+  /** Сколько раз в день (по умолчанию 1) */
+  timesPerDay?: number;
   /** ID пользователя в БД */
   userId: number;
 };

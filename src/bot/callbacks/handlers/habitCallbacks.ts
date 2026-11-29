@@ -149,12 +149,15 @@ export const handleHabitToggle = async (
 
   if (source === 'habit_created') {
     const scheduleText = formatScheduleText(habit);
-    const footerText = newStatus ? 'Отличное начало! 🔥' : 'Сегодня как раз нужно выполнить — отметь первый раз! ⬇️';
+    const footerText = mark.count > 0 ? 'Отличное начало! 🔥' : 'Сегодня как раз нужно выполнить — отметь первый раз! ⬇️';
     const message = `✅ *Привычка добавлена!*\n\n${habit.emoji} ${escapeMarkdown(habit.name)}\n📅 ${scheduleText}\n\n${footerText}`;
 
     await safeEditMessage(ctx, message, {
       parse_mode: 'Markdown',
-      reply_markup: createHabitCreatedKeyboard(habitId, { isDueToday: true, emoji: habit.emoji, completed: newStatus }),
+      reply_markup: createHabitCreatedKeyboard(habitId, {
+        timesPerDay: habit.timesPerDay,
+        today: { emoji: habit.emoji, count: mark.count, target: mark.target },
+      }),
     });
     return;
   }

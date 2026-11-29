@@ -3,7 +3,7 @@ import { differenceInDays, parse } from 'date-fns';
 import { HabitWithTodayStatus } from '../../types/index.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { formatDayLabel, getPrevDate, getNextDate } from '../../utils/date.js';
-import { formatDayProgress } from '../../utils/format.js';
+import { formatDayProgress, formatTimesPerDay } from '../../utils/format.js';
 
 /**
  * Клавиатуры для бота
@@ -243,7 +243,7 @@ export const createWeeklyKeyboard = (weekStartMonday: string): InlineKeyboard =>
  * Создаёт клавиатуру выбора типа частоты
  * @returns Inline клавиатура
  */
-export const createFrequencyTypeKeyboard = (): InlineKeyboard => {
+export const createFrequencyTypeKeyboard = (timesPerDay: number = 1): InlineKeyboard => {
   return new InlineKeyboard()
     .text('📅 Ежедневно', 'freqtype:daily')
     .row()
@@ -251,7 +251,26 @@ export const createFrequencyTypeKeyboard = (): InlineKeyboard => {
     .row()
     .text('📆 Определённые дни недели', 'freqtype:weekdays')
     .row()
+    .text(
+      timesPerDay > 1 ? `🔁 ${formatTimesPerDay(timesPerDay)} · изменить` : '🔁 Несколько раз в день',
+      'freqtype:times'
+    )
+    .row()
     .text('❌ Отмена', serializeCallback({ type: 'back_to_menu' }));
+};
+
+/**
+ * Выбор «сколько раз в день» при создании привычки: 1…max, текущее отмечено.
+ * @param current - Выбранное сейчас число раз
+ * @param max - Максимум
+ * @returns Inline клавиатура
+ */
+export const createNewHabitTimesKeyboard = (current: number, max: number): InlineKeyboard => {
+  const keyboard = new InlineKeyboard();
+  for (let n = 1; n <= max; n++) {
+    keyboard.text(n === current ? `✅ ${n}` : String(n), `freqtype:times:${n}`);
+  }
+  return keyboard.row().text('◀️ Назад', 'freqtype:menu');
 };
 
 /** Названия дней недели */
@@ -364,16 +383,29 @@ export const createHabitRemindersKeyboard = (
 /**
  * Создаёт клавиатуру после создания привычки (с опцией напоминания)
  * @param habitId - ID созданной привычки
+ * @param opts.timesPerDay - Сколько раз в день у привычки
+ * @param opts.today - Кнопка первой отметки, если привычка сегодня по расписанию
  * @returns Inline клавиатура
  */
-export const createHabitCreatedKeyboard = (habitId: number, opts?: { isDueToday: boolean; emoji: string; completed?: boolean }): InlineKeyboard => {
+export const createHabitCreatedKeyboard = (
+  habitId: number,
+  opts: { timesPerDay: number; today?: { emoji: string; count: number; target: number } }
+): InlineKeyboard => {
   const kb = new InlineKeyboard();
-  if (opts?.isDueToday) {
-    const status = opts.completed ? '✅' : '⬜';
-    kb.text(`${status} ${opts.emoji}`, serializeCallback({ type: 'habit_toggle', habitId, source: 'habit_created' }));
+  if (opts.today) {
+    const { emoji, count, target } = opts.today;
+    const status = count >= target ? '✅' : count > 0 ? '☑️' : '⬜';
+    const progress = formatDayProgress(count, target);
+    kb.text(
+      `${status} ${emoji}${progress ? ` ${progress}` : ''}`,
+      serializeCallback({ type: 'habit_toggle', habitId, source: 'habit_created' })
+    );
     kb.row();
   }
-  kb.text('⏰ Добавить напоминание', serializeCallback({ type: 'habit_reminder_add', habitId }));
+  kb.text(
+    opts.timesPerDay > 1 ? '⏰ Добавить напоминания' : '⏰ Добавить напоминание',
+    serializeCallback({ type: 'habit_reminder_add', habitId })
+  );
   kb.row();
   kb.text('📝 К привычкам', serializeCallback({ type: 'habits_list' }));
   return kb;

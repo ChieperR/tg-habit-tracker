@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   habit: null as null | { id: number; userId: number; isActive: boolean; deletedDate: string | null; graduated?: boolean; name: string; emoji: string; timesPerDay?: number },
   toggles: [] as unknown[][],
   answers: [] as string[],
+  edits: [] as Array<{ text: string; buttons: string[] }>,
   log: null as null | { count: number; target: number; completed: boolean },
 }));
 
@@ -40,7 +41,9 @@ vi.mock('../../../utils/telegram.js', () => ({
   safeAnswerCallback: async (_ctx: unknown, text: string) => {
     state.answers.push(text);
   },
-  safeEditMessage: async () => undefined,
+  safeEditMessage: async (_ctx: unknown, text: string, opts?: { reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> } }) => {
+    state.edits.push({ text, buttons: opts?.reply_markup?.inline_keyboard.flat().map((b) => b.text) ?? [] });
+  },
   escapeMarkdown: (s: string) => s,
 }));
 vi.mock('../../../services/analyticsService.js', () => ({ trackEvent: async () => undefined }));
@@ -148,6 +151,17 @@ describe('handleHabitToggle: несколько раз в день', () => {
     await handleHabitToggle(ctx, 8);
     expect(state.answers).toEqual(['☑️ Отмечено 1/2', '✅ Выполнено!', '⬜ Отметки сброшены: 0/2']);
     expect(state.log).toEqual({ count: 0, target: 2, completed: false });
+  });
+
+  it('экран «Привычка добавлена»: кнопка первой отметки показывает прогресс дня', async () => {
+    state.edits.length = 0;
+    state.habit = { ...state.habit!, frequencyType: 'daily', frequencyDays: 1, weekdays: null } as typeof state.habit;
+    await handleHabitToggle(ctx, 8, 'habit_created');
+    await handleHabitToggle(ctx, 8, 'habit_created');
+    expect(state.edits.map((e) => e.buttons[0])).toEqual(['☑️ 💊 1/2', '✅ 💊 2/2']);
+    expect(state.edits[0]!.text).toContain('ежедневно, 2 раза в день');
+    expect(state.edits[0]!.text).toContain('Отличное начало!');
+    expect(state.edits[0]!.buttons[1]).toBe('⏰ Добавить напоминания');
   });
 
   it('у дня уже свой target: смена числа раз на привычке не меняет, сколько нужно за этот день', async () => {

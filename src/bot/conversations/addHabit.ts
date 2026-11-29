@@ -1,11 +1,11 @@
 import { BotContext, BotConversation, FrequencyType } from '../../types/index.js';
 import { findOrCreateUser } from '../../services/userService.js';
-import { createHabit } from '../../services/habitService.js';
 import { trackEvent } from '../../services/analyticsService.js';
-import { createMainMenuKeyboard, createFrequencyTypeKeyboard, createEmojiKeyboard, createWeekdaysKeyboard, createHabitCreatedKeyboard } from '../keyboards/index.js';
+import { createMainMenuKeyboard, createFrequencyTypeKeyboard, createNewHabitTimesKeyboard, createEmojiKeyboard, createWeekdaysKeyboard, createHabitCreatedKeyboard } from '../keyboards/index.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { isHabitDueToday, getTodayDate, getNextDueDay } from '../../utils/date.js';
-import { formatScheduleText } from '../../utils/format.js';
+import { formatScheduleText, formatTimesPerDay } from '../../utils/format.js';
+import { createHabit, MAX_TIMES_PER_DAY } from '../../services/habitService.js';
 import { cancelConversationKeyboard, waitTextOrCancel } from './cancelHelper.js';
 import { validateHabitName, parseHabitEmoji } from '../../utils/validation.js';
 
@@ -94,17 +94,41 @@ export const addHabitConversation = async (
     // Если не эмодзи — используем дефолтный
   }
 
-  // ===== Шаг 3: Выбор типа частоты =====
-  const freqTypeMsg = await ctx.reply(
-    `${emoji} *${habitName}*\n\nКак часто выполнять?`,
-    {
-      parse_mode: 'Markdown',
-      reply_markup: createFrequencyTypeKeyboard(),
-    }
-  );
+  // ===== Шаг 3: Выбор типа частоты (и, по желанию, сколько раз в день) =====
+  let timesPerDay = 1;
+  const frequencyText = (): string =>
+    `${emoji} *${habitName}*${timesPerDay > 1 ? `\n🔁 ${formatTimesPerDay(timesPerDay)}` : ''}\n\nКак часто выполнять?`;
 
-  const freqTypeResponse = await conversation.waitFor('callback_query:data');
-  const freqTypeData = freqTypeResponse.callbackQuery.data;
+  await ctx.reply(frequencyText(), {
+    parse_mode: 'Markdown',
+    reply_markup: createFrequencyTypeKeyboard(timesPerDay),
+  });
+
+  let freqTypeResponse = await conversation.waitFor('callback_query:data');
+  let freqTypeData = freqTypeResponse.callbackQuery.data;
+  while (freqTypeData.startsWith('freqtype:times') || freqTypeData === 'freqtype:menu') {
+    if (freqTypeData === 'freqtype:times') {
+      await freqTypeResponse.answerCallbackQuery();
+      await freqTypeResponse.editMessageText(
+        `${emoji} *${habitName}*\n\n🔁 *Сколько раз в день?*\nНапример, таблетки утром и вечером: это 2. Каждое нажатие ✅ добавляет одну отметку, прогресс виден как 1/2.`,
+        { parse_mode: 'Markdown', reply_markup: createNewHabitTimesKeyboard(timesPerDay, MAX_TIMES_PER_DAY) }
+      );
+    } else {
+      const picked = parseInt(freqTypeData.slice('freqtype:times:'.length), 10);
+      if (picked >= 1 && picked <= MAX_TIMES_PER_DAY) {
+        timesPerDay = picked;
+        await freqTypeResponse.answerCallbackQuery(picked > 1 ? `🔁 ${formatTimesPerDay(picked)}` : '🔁 Раз в день');
+      } else {
+        await freqTypeResponse.answerCallbackQuery();
+      }
+      await freqTypeResponse.editMessageText(frequencyText(), {
+        parse_mode: 'Markdown',
+        reply_markup: createFrequencyTypeKeyboard(timesPerDay),
+      });
+    }
+    freqTypeResponse = await conversation.waitFor('callback_query:data');
+    freqTypeData = freqTypeResponse.callbackQuery.data;
+  }
 
   if (freqTypeData === serializeCallback({ type: 'back_to_menu' })) {
     await freqTypeResponse.answerCallbackQuery('❌ Отменено');
@@ -217,6 +241,7 @@ export const addHabitConversation = async (
       frequencyType,
       frequencyDays,
       weekdays,
+      timesPerDay,
       userId: user.id,
     })
   );
@@ -226,7 +251,7 @@ export const addHabitConversation = async (
     await trackEvent(user.id, 'habit_create', { habitId: newHabit.id });
   });
 
-  const scheduleText = formatScheduleText({ frequencyType, frequencyDays, weekdays: weekdays ?? null });
+  const scheduleText = formatScheduleText({ frequencyType, frequencyDays, weekdays: weekdays ?? null, timesPerDay: newHabit.timesPerDay });
   const timezoneOffset = user.timezoneOffset ?? 180;
   const todayDate = await conversation.external(() => getTodayDate(timezoneOffset));
 
@@ -249,6 +274,9 @@ export const addHabitConversation = async (
 
   await ctx.reply(message, {
     parse_mode: 'Markdown',
-    reply_markup: createHabitCreatedKeyboard(newHabit.id, dueToday ? { isDueToday: true, emoji } : undefined),
+    reply_markup: createHabitCreatedKeyboard(newHabit.id, {
+      timesPerDay: newHabit.timesPerDay,
+      today: dueToday ? { emoji, count: 0, target: newHabit.timesPerDay } : undefined,
+    }),
   });
 };
