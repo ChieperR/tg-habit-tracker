@@ -39,6 +39,7 @@ import {
   FREEZE_USED_OVERLAY,
   FREEZE_USED_SUFFIX_ONE_LEFT,
   FREEZE_USED_SUFFIX_NONE_LEFT,
+  FREEZE_USED_SHORT,
   NORMAL_PER_HABIT_TEMPLATES,
   HABIT_MISSED_1_DAY,
   HABIT_MISSED_N_DAYS,
@@ -63,6 +64,7 @@ import type {
   StreakHabit,
   StreakHabitLog,
 } from '../streak/calculator.js';
+import { FREEZE_CAP } from '../streak/freezeService.js';
 
 /**
  * Загружает контекст для триггера: привычки юзера, все логи, freeze, freezeCount.
@@ -83,7 +85,7 @@ const loadEvaluatorContext = async (
     }),
     prisma.user.findUnique({
       where: { id: userId },
-      select: { freezeCount: true },
+      select: { freezeCount: true, morningEnabled: true },
     }),
   ]);
 
@@ -109,6 +111,7 @@ const loadEvaluatorContext = async (
     freezeUsages: streakFreezes,
     todayDate,
     currentFreezeCount: user?.freezeCount ?? 0,
+    morningEnabled: user?.morningEnabled ?? true,
     habitMetadata,
   };
 };
@@ -132,8 +135,13 @@ const formatHabitNamesList = (names: string[]): string => {
 /**
  * Рендерит overlay-строку (без переноса строки на конце).
  */
-const renderOverlay = (overlay: Overlay, seed: string): string => {
+const renderOverlay = (overlay: Overlay, seed: string, replacing: ReplacingTrigger): string => {
   if (overlay.kind === 'freeze_used') {
+    // Остаток не к месту: две заморозки после вчерашнего списания значат, что
+    // сегодня уже начислена новая, а при all_completed день уже закрыт.
+    if (overlay.remainingCount >= FREEZE_CAP || replacing === 'all_completed') {
+      return FREEZE_USED_SHORT;
+    }
     const variant = pickDeterministic(FREEZE_USED_OVERLAY, seed);
     return renderTemplate(variant.text, {
       suffix: freezeUsedSuffix(overlay.remainingCount),
@@ -303,7 +311,7 @@ export const buildMorningReminder = async (
   // Overlays перед списком
   for (const overlay of trigger.overlays) {
     const overlaySeed = `${userId}:${todayDate}:${triggerLabel}:${overlay.kind}`;
-    const text = renderOverlay(overlay, overlaySeed);
+    const text = renderOverlay(overlay, overlaySeed, trigger.replacing);
     if (text) {
       message += text + '\n\n';
     }
@@ -337,10 +345,8 @@ export const buildEveningReminder = async (
 
   // Overlays перед intro и списком — вставляем после header'а (первый абзац — фикс)
   for (const overlay of trigger.overlays) {
-    // freeze_used не показывается в evening — фильтруем
-    if (overlay.kind === 'freeze_used') continue;
     const overlaySeed = `${userId}:${todayDate}:evening:${overlay.kind}`;
-    const text = renderOverlay(overlay, overlaySeed);
+    const text = renderOverlay(overlay, overlaySeed, trigger.replacing);
     if (text) {
       message += text + '\n\n';
     }

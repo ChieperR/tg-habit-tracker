@@ -4,6 +4,8 @@
  * **Определения:**
  * - Per-habit streak — последовательность due-дней этой привычки, закрытых
  *   completion log'ом ИЛИ freeze'ом. Non-due дни не считаются (счётчик замирает).
+ *   Freeze общий на юзера, поэтому только продлевает серию, начатую настоящей
+ *   отметкой этой привычки: серия из одних freeze'ов = 0.
  * - Overall (activity) streak — последовательность дней, в каждый из которых
  *   хотя бы одна due-привычка закрыта ИЛИ день покрыт freeze. Дни без due-привычек
  *   не ломают стрик, но и не наращивают его (нейтральные).
@@ -142,7 +144,8 @@ export type StreakOptions = {
  *
  * Логика: идём назад от endDate, на каждой due-дате проверяем completion log
  * или freeze. Если ни того ни другого — streak обрывается. Non-due дни
- * пропускаем без учёта.
+ * пропускаем без учёта. Freeze-дни засчитываются, только если ниже них до
+ * обрыва есть completion этой привычки.
  *
  * С `lenientToday: true` первая итерация (endDate) не обрывает стрик —
  * эквивалентно `max(strict(today), strict(yesterday))` за один проход. Если
@@ -170,15 +173,20 @@ export const calculatePerHabitStreak = (
   const startDate = getEffectiveStartDate(habit, logs);
   const referenceDate = getHabitReferenceDate(habit, logs);
   let streak = 0;
+  let pendingFrozen = 0;
   const cursor = parse(endDate, 'yyyy-MM-dd', new Date());
 
-  for (let i = 0; i < maxDays; i++) {
+  let i = 0;
+  for (; i < maxDays; i++) {
     const cursorStr = format(cursor, 'yyyy-MM-dd');
     if (cursorStr < startDate) break;
 
     if (isHabitDue(habit, cursorStr, logs, referenceDate, startDate)) {
-      if (completedDates.has(cursorStr) || frozenDates.has(cursorStr)) {
-        streak++;
+      if (completedDates.has(cursorStr)) {
+        streak += pendingFrozen + 1;
+        pendingFrozen = 0;
+      } else if (frozenDates.has(cursorStr)) {
+        pendingFrozen++;
       } else if (partialDates.has(cursorStr)) {
         // Часть отметок дня: стрик держится, но не растёт.
       } else if (lenientToday && i === 0) {
@@ -191,7 +199,8 @@ export const calculatePerHabitStreak = (
     cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
 
-  return streak;
+  // Глубина поиска кончилась без обрыва: что ниже, неизвестно, freeze-дни не отбрасываем.
+  return i === maxDays ? streak + pendingFrozen : streak;
 };
 
 /**
@@ -200,7 +209,8 @@ export const calculatePerHabitStreak = (
  * Идём от habit.createdAt до endDate, день за днём. Для каждой due-даты
  * проверяем completion log или freeze. Если есть — текущий run++. Если нет —
  * фиксируем max(maxStreak, currentRun) и обнуляем run. Non-due дни не меняют
- * счётчик (так же как в calculatePerHabitStreak).
+ * счётчик (так же как в calculatePerHabitStreak). Freeze не начинает run, а
+ * только продлевает уже начатый completion'ом.
  */
 export const calculatePerHabitMaxStreak = (
   habit: StreakHabit,
@@ -229,7 +239,7 @@ export const calculatePerHabitMaxStreak = (
     const cursorStr = format(cursor, 'yyyy-MM-dd');
     if (cursorStr > endDate) break;
     if (isHabitDue(habit, cursorStr, logs, referenceDate, startDate)) {
-      if (completedDates.has(cursorStr) || frozenDates.has(cursorStr)) {
+      if (completedDates.has(cursorStr) || (currentRun > 0 && frozenDates.has(cursorStr))) {
         currentRun++;
         if (currentRun > maxStreak) maxStreak = currentRun;
       } else if (!partialDates.has(cursorStr)) {

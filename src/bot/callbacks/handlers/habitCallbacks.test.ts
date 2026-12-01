@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { BotContext } from '../../../types/index.js';
 import { handleHabitToggle } from './habitCallbacks.js';
 
@@ -8,10 +8,14 @@ const state = vi.hoisted(() => ({
   answers: [] as string[],
   edits: [] as Array<{ text: string; buttons: string[] }>,
   log: null as null | { count: number; target: number; completed: boolean },
+  slowEarn: false,
+  earned: false,
+  earnedAtRebuild: null as boolean | null,
+  timezoneOffset: 180 as number | null,
 }));
 
 vi.mock('../../../services/userService.js', () => ({
-  findOrCreateUser: async () => ({ id: 1, telegramId: 100n, timezoneOffset: 180, freezeEnabled: true }),
+  findOrCreateUser: async () => ({ id: 1, telegramId: 100n, timezoneOffset: state.timezoneOffset, freezeEnabled: true }),
 }));
 vi.mock('../../../services/habitService.js', () => ({
   getHabitById: async () => state.habit,
@@ -47,7 +51,8 @@ vi.mock('../../../utils/telegram.js', () => ({
   escapeMarkdown: (s: string) => s,
 }));
 vi.mock('../../../services/analyticsService.js', () => ({ trackEvent: async () => undefined }));
-// Побочные эффекты выполненного дня — без настоящей базы.
+vi.mock('../../commands/habits.js', () => ({ showHabitsList: async () => undefined }));
+// Побочные эффекты отметки — без настоящей базы.
 vi.mock('../../../db/index.js', () => ({
   prisma: {
     habit: { findMany: async () => [] },
@@ -56,11 +61,22 @@ vi.mock('../../../db/index.js', () => ({
   },
 }));
 vi.mock('../../../services/streak/freezeService.js', () => ({
-  tryEarnFreezes: async () => ({ kind: 'none' }),
-  refundFreeze: async () => undefined,
+  refundFreeze: async () => null,
+  tryEarnFreezes: async () => {
+    if (state.slowEarn) {
+      await new Promise((r) => setTimeout(r, 20));
+      state.earned = true;
+    }
+    return { kind: 'no_earn' };
+  },
 }));
 vi.mock('../../../services/streak/milestoneDelivery.js', () => ({ detectAndSendMilestones: async () => undefined }));
-vi.mock('../../commands/habits.js', () => ({ showHabitsList: async () => undefined }));
+vi.mock('../../../services/reminder/textBuilder.js', () => ({
+  buildEveningReminder: async () => {
+    state.earnedAtRebuild = state.earned;
+    return 'вечер';
+  },
+}));
 
 // Сообщение напоминания, отправленное 10.01 в 12:00 по Москве.
 const ctx = {
@@ -169,5 +185,48 @@ describe('handleHabitToggle: несколько раз в день', () => {
     state.log = { count: 1, target: 2, completed: false };
     await handleHabitToggle(ctx, 8, undefined, '2026-01-09');
     expect(state.log).toEqual({ count: 2, target: 2, completed: true });
+  });
+});
+
+describe('handleHabitToggle: вечерний чеклист', () => {
+  it('пересобирается после начисления заморозки за отметку', async () => {
+    state.log = null;
+    state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
+    state.slowEarn = true;
+    const now = { ...ctx, callbackQuery: { message: { date: Math.floor(Date.now() / 1000) } } } as unknown as BotContext;
+    await handleHabitToggle(now, 6, 'evening_reminder');
+    state.slowEarn = false;
+    expect(state.earnedAtRebuild).toBe(true);
+  });
+});
+
+describe('handleHabitToggle: часовой пояс не указан', () => {
+  beforeEach(() => {
+    state.toggles.length = 0;
+    state.timezoneOffset = null;
+    state.log = null;
+    state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
+  });
+  afterEach(() => {
+    state.timezoneOffset = 180;
+    state.log = null;
+    vi.useRealTimers();
+  });
+
+  it('отметка из напоминания в 00:30 МСК идёт на день сообщения по Москве', async () => {
+    // 11.01 00:30 МСК = 10.01 21:30 UTC
+    const night = {
+      ...ctx,
+      callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 30) / 1000 } },
+    } as unknown as BotContext;
+    await handleHabitToggle(night, 6, 'habit_reminder');
+    expect(state.toggles).toEqual([[6, 180, '2026-01-11', 'add']]);
+  });
+
+  it('отметка из списка считает «сегодня» по Москве', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.UTC(2026, 0, 10, 21, 30)));
+    await handleHabitToggle(ctx, 6);
+    expect(state.toggles).toEqual([[6, 180, undefined, 'cycle']]);
   });
 });

@@ -49,7 +49,7 @@ export const handleHabitToggle = async (
     return;
   }
 
-  const timezoneOffset = user.timezoneOffset ?? 0;
+  const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
   const todayDate = getTodayDate(timezoneOffset);
   // Отметка из reminder'а (evening или per-habit) засчитывается на дату
   // отправки ИМЕННО ЭТОГО сообщения, а не на текущий день. Берём
@@ -100,18 +100,19 @@ export const handleHabitToggle = async (
   await safeAnswerCallback(ctx, statusText);
 
   // Streak-machinery: milestone delivery + freeze refund + freeze earn.
-  if (becameMarked || becameCompleted) {
-    void processStreakSideEffects(
-      ctx,
-      user.id,
-      user.telegramId,
-      habitId,
-      targetDate,
-      todayDate,
-      user.freezeEnabled,
-      becameCompleted
-    );
-  }
+  const streakSideEffects =
+    becameMarked || becameCompleted
+      ? processStreakSideEffects(
+          ctx,
+          user.id,
+          user.telegramId,
+          habitId,
+          targetDate,
+          todayDate,
+          user.freezeEnabled,
+          becameCompleted
+        )
+      : undefined;
 
   if (fromHabitReminder) {
     const safeName = escapeMarkdown(habit.name);
@@ -187,6 +188,10 @@ export const handleHabitToggle = async (
       });
       return;
     }
+
+    // В чеклисте может быть строка с остатком заморозок, а отметка могла
+    // начислить новую — пересобираем после её записи.
+    await streakSideEffects;
 
     const habits = await getUserHabitsWithTodayStatus(user.id, timezoneOffset);
     const todayHabits = habits.filter((h) => h.isDueToday);
@@ -470,7 +475,7 @@ export const handleHabitTimesSet = async (ctx: BotContext, habitId: number, time
   const user = await findOrCreateUser(telegramId);
   // Тот же пояс по умолчанию, что у отметок (handleHabitToggle), — иначе
   // без настроенного пояса пересчитался бы не тот день.
-  const result = await setHabitTimesPerDay(habitId, user.id, times, user.timezoneOffset ?? 0);
+  const result = await setHabitTimesPerDay(habitId, user.id, times, user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
   const habit = result.kind === 'ok' ? await getHabitById(habitId) : null;
   if (result.kind !== 'ok' || !habit) {
     await safeAnswerCallback(ctx, '❌ Привычка не найдена');
