@@ -174,7 +174,8 @@ describe('внедрённая привычка', () => {
   it('заморозка в день завершения не удлиняет рекорд', () => {
     const lastFive = logs.filter((l) => l.date >= '2026-01-06');
     // 6–10 января подряд, 11-е заморожено, 12-го — завершение без отметки.
-    expect(computeGraduatedStats({ ...habit, deletedDate: '2026-01-12' }, lastFive, [{ date: '2026-01-12' }]).maxStreak).toBe(5);
+    const freezes = [{ date: '2026-01-11' }, { date: '2026-01-12' }];
+    expect(computeGraduatedStats({ ...habit, deletedDate: '2026-01-12' }, lastFive, freezes).maxStreak).toBe(6);
   });
 
   it('/stats показывает её в разделе «Внедрённые», не среди активных', async () => {
