@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { deleteHabit } from './habitService.js';
+import { createHabit, deleteHabit, nextMarkCount } from './habitService.js';
 
-const calls = vi.hoisted(() => ({ updateMany: [] as unknown[] }));
+const calls = vi.hoisted(() => ({ updateMany: [] as unknown[], create: [] as Array<{ data: { timesPerDay: number } }> }));
 
 vi.mock('../db/index.js', () => ({
   prisma: {
@@ -10,9 +10,24 @@ vi.mock('../db/index.js', () => ({
         calls.updateMany.push(args);
         return { count: 1 };
       },
+      create: async (args: { data: { timesPerDay: number } }) => {
+        calls.create.push(args);
+        return args.data;
+      },
     },
   },
 }));
+
+describe('createHabit', () => {
+  it('сколько раз в день: по умолчанию 1, больше максимума не бывает', async () => {
+    calls.create.length = 0;
+    const base = { name: 'Таблетки', emoji: '💊', frequencyType: 'daily' as const, userId: 1 };
+    await createHabit(base);
+    await createHabit({ ...base, timesPerDay: 2 });
+    await createHabit({ ...base, timesPerDay: 9 });
+    expect(calls.create.map((c) => c.data.timesPerDay)).toEqual([1, 2, 5]);
+  });
+});
 
 describe('deleteHabit', () => {
   beforeEach(() => {
@@ -30,5 +45,21 @@ describe('deleteHabit', () => {
     expect(calls.updateMany).toEqual([
       { where: { id: 7, isActive: true }, data: { isActive: false, deletedDate: '2026-01-15' } },
     ]);
+  });
+});
+
+describe('nextMarkCount', () => {
+  it('cycle: +1 до полного дня, потом сброс; при одном разе — прежнее отметить/снять', () => {
+    expect([0, 1, 2].map((c) => nextMarkCount(c, 2, 'cycle'))).toEqual([1, 2, 0]);
+    expect([0, 1].map((c) => nextMarkCount(c, 1, 'cycle'))).toEqual([1, 0]);
+  });
+
+  it('add не выходит за target, remove не уходит ниже нуля', () => {
+    expect(nextMarkCount(2, 2, 'add')).toBe(2);
+    // Цель снизили ниже уже поставленных отметок — добавление их не срезает.
+    expect(nextMarkCount(3, 2, 'add')).toBe(3);
+    expect(nextMarkCount(1, 2, 'add')).toBe(2);
+    expect(nextMarkCount(0, 2, 'remove')).toBe(0);
+    expect(nextMarkCount(2, 2, 'remove')).toBe(1);
   });
 });

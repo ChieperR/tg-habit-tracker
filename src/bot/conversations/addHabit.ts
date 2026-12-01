@@ -1,11 +1,11 @@
 import { BotContext, BotConversation, FrequencyType } from '../../types/index.js';
 import { findOrCreateUser } from '../../services/userService.js';
-import { createHabit } from '../../services/habitService.js';
 import { trackEvent } from '../../services/analyticsService.js';
-import { createMainMenuKeyboard, createFrequencyTypeKeyboard, createEmojiKeyboard, createWeekdaysKeyboard, createHabitCreatedKeyboard } from '../keyboards/index.js';
+import { createMainMenuKeyboard, createFrequencyTypeKeyboard, createNewHabitTimesKeyboard, createEmojiKeyboard, createWeekdaysKeyboard, createHabitCreatedKeyboard } from '../keyboards/index.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { isHabitDueToday, getTodayDate, getNextDueDay } from '../../utils/date.js';
-import { formatScheduleText } from '../../utils/format.js';
+import { formatScheduleText, formatTimesPerDay } from '../../utils/format.js';
+import { createHabit, MAX_TIMES_PER_DAY } from '../../services/habitService.js';
 import { cancelConversationKeyboard, waitTextOrCancel } from './cancelHelper.js';
 import { validateHabitName, parseHabitEmoji } from '../../utils/validation.js';
 
@@ -94,119 +94,142 @@ export const addHabitConversation = async (
     // Если не эмодзи — используем дефолтный
   }
 
-  // ===== Шаг 3: Выбор типа частоты =====
-  const freqTypeMsg = await ctx.reply(
-    `${emoji} *${habitName}*\n\nКак часто выполнять?`,
-    {
-      parse_mode: 'Markdown',
-      reply_markup: createFrequencyTypeKeyboard(),
-    }
-  );
-
-  const freqTypeResponse = await conversation.waitFor('callback_query:data');
-  const freqTypeData = freqTypeResponse.callbackQuery.data;
-
-  if (freqTypeData === serializeCallback({ type: 'back_to_menu' })) {
-    await freqTypeResponse.answerCallbackQuery('❌ Отменено');
-    await freqTypeResponse.editMessageText('🏠 *Главное меню*\n\nВыбери действие:', {
-      parse_mode: 'Markdown',
-      reply_markup: createMainMenuKeyboard(),
-    });
-    return;
-  }
-
+  // ===== Шаг 3: Частота, шаг 4: сколько раз в день («Назад» на шаге 4 возвращает к частоте) =====
   let frequencyType: FrequencyType = 'daily';
   let frequencyDays = 1;
   let weekdays: string | undefined;
+  let timesPerDay = 1;
+  while (true) {
+    await ctx.reply(`${emoji} *${habitName}*\n\nКак часто выполнять?`, {
+      parse_mode: 'Markdown',
+      reply_markup: createFrequencyTypeKeyboard(),
+    });
 
-  if (freqTypeData === 'freqtype:daily') {
-    frequencyType = 'daily';
-    await freqTypeResponse.answerCallbackQuery('📅 Ежедневно');
-    
-  } else if (freqTypeData === 'freqtype:interval') {
-    frequencyType = 'interval';
-    await freqTypeResponse.answerCallbackQuery('🔄 Раз в N дней');
-    
-    // Спрашиваем количество дней
-    await freqTypeResponse.editMessageText(
-      `${emoji} *${habitName}*\n\nВведи число дней (например: 3):`,
-      { parse_mode: 'Markdown', reply_markup: cancelConversationKeyboard() }
-    );
+    const freqTypeResponse = await conversation.waitFor('callback_query:data');
+    const freqTypeData = freqTypeResponse.callbackQuery.data;
 
-    const daysText = await waitTextOrCancel(conversation);
-    if (daysText === null) {
+    if (freqTypeData === serializeCallback({ type: 'back_to_menu' })) {
+      await freqTypeResponse.answerCallbackQuery('❌ Отменено');
+      await freqTypeResponse.editMessageText('🏠 *Главное меню*\n\nВыбери действие:', {
+        parse_mode: 'Markdown',
+        reply_markup: createMainMenuKeyboard(),
+      });
       return;
     }
-    const daysInput = parseInt(daysText, 10);
 
-    if (isNaN(daysInput) || daysInput < 1 || daysInput > 365) {
-      frequencyDays = 1; // Дефолт если ввели ерунду
-    } else {
-      frequencyDays = daysInput;
-    }
+    frequencyType = 'daily';
+    frequencyDays = 1;
+    weekdays = undefined;
+
+    if (freqTypeData === 'freqtype:daily') {
+      frequencyType = 'daily';
+      await freqTypeResponse.answerCallbackQuery('📅 Ежедневно');
     
-  } else if (freqTypeData === 'freqtype:weekdays') {
-    frequencyType = 'weekdays';
-    await freqTypeResponse.answerCallbackQuery('📆 Дни недели');
+    } else if (freqTypeData === 'freqtype:interval') {
+      frequencyType = 'interval';
+      await freqTypeResponse.answerCallbackQuery('🔄 Раз в N дней');
     
-    // Выбор дней недели
-    const selectedDays: number[] = [];
-    
-    await freqTypeResponse.editMessageText(
-      `${emoji} *${habitName}*\n\nВыбери дни недели:`,
-      {
-        parse_mode: 'Markdown',
-        reply_markup: createWeekdaysKeyboard(selectedDays),
-      }
-    );
-    
-    // Цикл выбора дней
-    while (true) {
-      const dayResponse = await conversation.waitFor('callback_query:data');
-      const dayData = dayResponse.callbackQuery.data;
-      
-      if (dayData === serializeCallback({ type: 'back_to_menu' })) {
-        await dayResponse.answerCallbackQuery('❌ Отменено');
-        await dayResponse.editMessageText('🏠 *Главное меню*\n\nВыбери действие:', {
-          parse_mode: 'Markdown',
-          reply_markup: createMainMenuKeyboard(),
-        });
+      // Спрашиваем количество дней
+      await freqTypeResponse.editMessageText(
+        `${emoji} *${habitName}*\n\nВведи число дней (например: 3):`,
+        { parse_mode: 'Markdown', reply_markup: cancelConversationKeyboard() }
+      );
+
+      const daysText = await waitTextOrCancel(conversation);
+      if (daysText === null) {
         return;
       }
-      
-      if (dayData === 'weekdays:done') {
-        if (selectedDays.length === 0) {
-          await dayResponse.answerCallbackQuery('⚠️ Выбери хотя бы один день');
-          continue;
-        }
-        await dayResponse.answerCallbackQuery('✅ Дни выбраны');
-        break;
+      const daysInput = parseInt(daysText, 10);
+
+      if (isNaN(daysInput) || daysInput < 1 || daysInput > 365) {
+        frequencyDays = 1; // Дефолт если ввели ерунду
+      } else {
+        frequencyDays = daysInput;
       }
-      
-      if (dayData.startsWith('weekday:')) {
-        const day = parseInt(dayData.slice(8), 10);
-        const idx = selectedDays.indexOf(day);
-        
-        if (idx === -1) {
-          selectedDays.push(day);
-          await dayResponse.answerCallbackQuery(`✅ ${WEEKDAY_NAMES[day]}`);
-        } else {
-          selectedDays.splice(idx, 1);
-          await dayResponse.answerCallbackQuery(`⬜ ${WEEKDAY_NAMES[day]}`);
-        }
-        
-        // Обновляем клавиатуру
-        await dayResponse.editMessageText(
-          `${emoji} *${habitName}*\n\nВыбери дни недели:`,
-          {
-            parse_mode: 'Markdown',
-            reply_markup: createWeekdaysKeyboard(selectedDays),
-          }
-        );
-      }
-    }
     
-    weekdays = selectedDays.join(',');
+    } else if (freqTypeData === 'freqtype:weekdays') {
+      frequencyType = 'weekdays';
+      await freqTypeResponse.answerCallbackQuery('📆 Дни недели');
+    
+      // Выбор дней недели
+      const selectedDays: number[] = [];
+    
+      await freqTypeResponse.editMessageText(
+        `${emoji} *${habitName}*\n\nВыбери дни недели:`,
+        {
+          parse_mode: 'Markdown',
+          reply_markup: createWeekdaysKeyboard(selectedDays),
+        }
+      );
+    
+      // Цикл выбора дней
+      while (true) {
+        const dayResponse = await conversation.waitFor('callback_query:data');
+        const dayData = dayResponse.callbackQuery.data;
+      
+        if (dayData === serializeCallback({ type: 'back_to_menu' })) {
+          await dayResponse.answerCallbackQuery('❌ Отменено');
+          await dayResponse.editMessageText('🏠 *Главное меню*\n\nВыбери действие:', {
+            parse_mode: 'Markdown',
+            reply_markup: createMainMenuKeyboard(),
+          });
+          return;
+        }
+      
+        if (dayData === 'weekdays:done') {
+          if (selectedDays.length === 0) {
+            await dayResponse.answerCallbackQuery('⚠️ Выбери хотя бы один день');
+            continue;
+          }
+          await dayResponse.answerCallbackQuery('✅ Дни выбраны');
+          break;
+        }
+      
+        if (dayData.startsWith('weekday:')) {
+          const day = parseInt(dayData.slice(8), 10);
+          const idx = selectedDays.indexOf(day);
+        
+          if (idx === -1) {
+            selectedDays.push(day);
+            await dayResponse.answerCallbackQuery(`✅ ${WEEKDAY_NAMES[day]}`);
+          } else {
+            selectedDays.splice(idx, 1);
+            await dayResponse.answerCallbackQuery(`⬜ ${WEEKDAY_NAMES[day]}`);
+          }
+        
+          // Обновляем клавиатуру
+          await dayResponse.editMessageText(
+            `${emoji} *${habitName}*\n\nВыбери дни недели:`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: createWeekdaysKeyboard(selectedDays),
+            }
+          );
+        }
+      }
+    
+      weekdays = selectedDays.join(',');
+    }
+
+    // ===== Шаг 4: Сколько раз в день =====
+    await ctx.reply(
+      `${emoji} *${habitName}*\n\n🔁 *Сколько раз в день?*\nОбычно один. Если выполняешь по нескольку раз, например таблетки утром и вечером, выбери сколько.`,
+      { parse_mode: 'Markdown', reply_markup: createNewHabitTimesKeyboard(1, MAX_TIMES_PER_DAY) }
+    );
+    let timesResponse = await conversation.waitFor('callback_query:data');
+    while (timesResponse.callbackQuery.data !== 'freqtype:menu' && !timesResponse.callbackQuery.data.startsWith('freqtype:times:')) {
+      await timesResponse.answerCallbackQuery();
+      timesResponse = await conversation.waitFor('callback_query:data');
+    }
+    if (timesResponse.callbackQuery.data === 'freqtype:menu') {
+      await timesResponse.answerCallbackQuery();
+      await timesResponse.deleteMessage().catch(() => undefined);
+      continue;
+    }
+    const picked = parseInt(timesResponse.callbackQuery.data.slice('freqtype:times:'.length), 10);
+    timesPerDay = picked >= 1 && picked <= MAX_TIMES_PER_DAY ? picked : 1;
+    await timesResponse.answerCallbackQuery(timesPerDay > 1 ? `🔁 ${formatTimesPerDay(timesPerDay)}` : '🔁 Раз в день');
+    break;
   }
 
   // ===== Создаём привычку =====
@@ -217,6 +240,7 @@ export const addHabitConversation = async (
       frequencyType,
       frequencyDays,
       weekdays,
+      timesPerDay,
       userId: user.id,
     })
   );
@@ -226,7 +250,7 @@ export const addHabitConversation = async (
     await trackEvent(user.id, 'habit_create', { habitId: newHabit.id });
   });
 
-  const scheduleText = formatScheduleText({ frequencyType, frequencyDays, weekdays: weekdays ?? null });
+  const scheduleText = formatScheduleText({ frequencyType, frequencyDays, weekdays: weekdays ?? null, timesPerDay: newHabit.timesPerDay });
   const timezoneOffset = user.timezoneOffset ?? 180;
   const todayDate = await conversation.external(() => getTodayDate(timezoneOffset));
 
@@ -249,6 +273,9 @@ export const addHabitConversation = async (
 
   await ctx.reply(message, {
     parse_mode: 'Markdown',
-    reply_markup: createHabitCreatedKeyboard(newHabit.id, dueToday ? { isDueToday: true, emoji } : undefined),
+    reply_markup: createHabitCreatedKeyboard(newHabit.id, {
+      timesPerDay: newHabit.timesPerDay,
+      today: dueToday ? { emoji, count: 0, target: newHabit.timesPerDay } : undefined,
+    }),
   });
 };

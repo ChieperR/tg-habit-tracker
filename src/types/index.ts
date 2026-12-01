@@ -45,6 +45,8 @@ export type CreateHabitInput = {
   frequencyDays?: number;
   /** Дни недели (для weekdays), например "1,3,5" */
   weekdays?: string;
+  /** Сколько раз в день (по умолчанию 1) */
+  timesPerDay?: number;
   /** ID пользователя в БД */
   userId: number;
 };
@@ -63,6 +65,12 @@ export type HabitWithTodayStatus = {
   completedToday: boolean;
   /** Нужно ли выполнять сегодня (по расписанию) */
   isDueToday: boolean;
+  /** Сколько раз в день нужно выполнять */
+  timesPerDay: number;
+  /** Сколько отметок за день уже есть */
+  doneCount: number;
+  /** Сколько отметок нужно за этот день (у дня с отметками — из лога) */
+  targetToday: number;
   /** Времена персональных напоминаний (HH:MM) по возрастанию */
   reminderTimes: string[];
 };
@@ -160,6 +168,8 @@ export type CallbackAction =
   | { type: 'habit_details'; habitId: number }
   | { type: 'habit_rename'; habitId: number }
   | { type: 'habit_emoji'; habitId: number }
+  | { type: 'habit_times'; habitId: number }
+  | { type: 'habit_times_set'; habitId: number; times: number }
   | { type: 'stats' }
   | { type: 'weekly_show'; weekStart?: string }
   | { type: 'weekly_prev'; weekStart: string }

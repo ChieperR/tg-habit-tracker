@@ -3,15 +3,15 @@ import type { BotContext } from '../../../types/index.js';
 import { handleHabitToggle } from './habitCallbacks.js';
 
 const state = vi.hoisted(() => ({
-  habit: null as null | { id: number; userId: number; isActive: boolean; deletedDate: string | null; graduated?: boolean; name: string; emoji: string },
+  habit: null as null | { id: number; userId: number; isActive: boolean; deletedDate: string | null; graduated?: boolean; name: string; emoji: string; timesPerDay?: number },
   toggles: [] as unknown[][],
   answers: [] as string[],
-  log: null as null | { completed: boolean },
+  edits: [] as Array<{ text: string; buttons: string[] }>,
+  log: null as null | { count: number; target: number; completed: boolean },
   slowEarn: false,
   earned: false,
   earnedAtRebuild: null as boolean | null,
   timezoneOffset: 180 as number | null,
-  toggleResult: true,
 }));
 
 vi.mock('../../../services/userService.js', () => ({
@@ -19,27 +19,40 @@ vi.mock('../../../services/userService.js', () => ({
 }));
 vi.mock('../../../services/habitService.js', () => ({
   getHabitById: async () => state.habit,
-  toggleHabitCompletion: async (...args: unknown[]) => {
-    state.toggles.push(args);
-    return state.toggleResult;
+  // Та же арифметика, что в настоящем markHabit, но лог дня — в state.log.
+  markHabit: async (habitId: number, timesPerDay: number, tz: number, date: string | undefined, mode: string) => {
+    state.toggles.push([habitId, tz, date, mode]);
+    const target = state.log?.target ?? timesPerDay;
+    const current = state.log?.count ?? 0;
+    const wasCompleted = state.log?.completed ?? false;
+    const count = mode === 'add' ? (current >= target ? current : current + 1)
+      : mode === 'remove' ? Math.max(current - 1, 0)
+      : current >= target ? 0 : current + 1;
+    // ^ та же формула, что nextMarkCount; сама она проверена в habitService.test.ts
+    const completed = count >= target;
+    const changed = count !== current || completed !== wasCompleted;
+    state.log = { count, target, completed };
+    return { count, target, completed, wasCompleted, previousCount: current, changed };
   },
   deleteHabit: async () => true,
   graduateHabit: async () => true,
   getUserHabitsWithTodayStatus: async () => [],
   getUserHabitsWithDateStatus: async () => [],
   getHabitReminders: async () => [],
-  getHabitLog: async () => state.log,
   removeHabitReminder: async () => null,
 }));
 vi.mock('../../../utils/telegram.js', () => ({
   safeAnswerCallback: async (_ctx: unknown, text: string) => {
     state.answers.push(text);
   },
-  safeEditMessage: async () => undefined,
+  safeEditMessage: async (_ctx: unknown, text: string, opts?: { reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> } }) => {
+    state.edits.push({ text, buttons: opts?.reply_markup?.inline_keyboard.flat().map((b) => b.text) ?? [] });
+  },
   escapeMarkdown: (s: string) => s,
 }));
 vi.mock('../../../services/analyticsService.js', () => ({ trackEvent: async () => undefined }));
 vi.mock('../../commands/habits.js', () => ({ showHabitsList: async () => undefined }));
+// Побочные эффекты отметки — без настоящей базы.
 vi.mock('../../../db/index.js', () => ({
   prisma: {
     habit: { findMany: async () => [] },
@@ -94,18 +107,19 @@ describe('handleHabitToggle: удалённая привычка', () => {
 
   it('«✅ Выполнено» во втором напоминании за день не снимает уже поставленную отметку', async () => {
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
-    state.log = { completed: true };
+    state.log = { count: 1, target: 1, completed: true };
     await handleHabitToggle(ctx, 6, 'habit_reminder');
-    expect(state.toggles).toEqual([]);
     expect(state.answers).toEqual(['✅ Уже отмечено']);
+    expect(state.log).toEqual({ count: 1, target: 1, completed: true });
     state.log = null;
   });
 
   it('«↩️ Отменить» в напоминании снимает отметку', async () => {
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
-    state.log = { completed: true };
+    state.log = { count: 1, target: 1, completed: true };
     await handleHabitToggle(ctx, 6, 'habit_reminder_undo');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-10']]);
+    expect(state.toggles).toEqual([[6, 180, '2026-01-10', 'remove']]);
+    expect(state.log).toEqual({ count: 0, target: 1, completed: false });
     state.log = null;
   });
 
@@ -119,12 +133,64 @@ describe('handleHabitToggle: удалённая привычка', () => {
   it('активная привычка из старого напоминания отмечается за день сообщения', async () => {
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
     await handleHabitToggle(ctx, 6, 'habit_reminder');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-10']]);
+    expect(state.toggles).toEqual([[6, 180, '2026-01-10', 'add']]);
+    state.log = null;
+  });
+});
+
+describe('handleHabitToggle: несколько раз в день', () => {
+  beforeEach(() => {
+    state.toggles.length = 0;
+    state.answers.length = 0;
+    state.log = null;
+    state.habit = { id: 8, userId: 1, isActive: true, deletedDate: null, name: 'Таблетки', emoji: '💊', timesPerDay: 2 };
+  });
+
+  it('два напоминания: каждое «✅ Выполнено» добавляет отметку, третье ничего не меняет', async () => {
+    await handleHabitToggle(ctx, 8, 'habit_reminder');
+    await handleHabitToggle(ctx, 8, 'habit_reminder');
+    await handleHabitToggle(ctx, 8, 'habit_reminder');
+    expect(state.answers).toEqual(['☑️ Отмечено 1/2', '✅ Выполнено!', '✅ Уже отмечено']);
+    expect(state.log).toEqual({ count: 2, target: 2, completed: true });
+  });
+
+  it('«↩️ Отменить» снимает одну отметку', async () => {
+    state.log = { count: 2, target: 2, completed: true };
+    await handleHabitToggle(ctx, 8, 'habit_reminder_undo');
+    expect(state.answers).toEqual(['↩️ Отменено: 1/2']);
+    expect(state.log).toEqual({ count: 1, target: 2, completed: false });
+  });
+
+  it('кнопка в списке: 0 → 1 → 2 → сброс в 0', async () => {
+    await handleHabitToggle(ctx, 8);
+    await handleHabitToggle(ctx, 8);
+    await handleHabitToggle(ctx, 8);
+    expect(state.answers).toEqual(['☑️ Отмечено 1/2', '✅ Выполнено!', '⬜ Отметки сброшены: 0/2']);
+    expect(state.log).toEqual({ count: 0, target: 2, completed: false });
+  });
+
+  it('экран «Привычка добавлена»: кнопка первой отметки показывает прогресс дня', async () => {
+    state.edits.length = 0;
+    state.habit = { ...state.habit!, frequencyType: 'daily', frequencyDays: 1, weekdays: null } as typeof state.habit;
+    await handleHabitToggle(ctx, 8, 'habit_created');
+    await handleHabitToggle(ctx, 8, 'habit_created');
+    expect(state.edits.map((e) => e.buttons[0])).toEqual(['☑️ 💊 1/2', '✅ 💊 2/2']);
+    expect(state.edits[0]!.text).toContain('ежедневно, 2 раза в день');
+    expect(state.edits[0]!.text).toContain('Отличное начало!');
+    expect(state.edits[0]!.buttons[1]).toBe('⏰ Добавить напоминания');
+  });
+
+  it('у дня уже свой target: смена числа раз на привычке не меняет, сколько нужно за этот день', async () => {
+    state.habit = { ...state.habit!, timesPerDay: 3 };
+    state.log = { count: 1, target: 2, completed: false };
+    await handleHabitToggle(ctx, 8, undefined, '2026-01-09');
+    expect(state.log).toEqual({ count: 2, target: 2, completed: true });
   });
 });
 
 describe('handleHabitToggle: вечерний чеклист', () => {
   it('пересобирается после начисления заморозки за отметку', async () => {
+    state.log = null;
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
     state.slowEarn = true;
     const now = { ...ctx, callbackQuery: { message: { date: Math.floor(Date.now() / 1000) } } } as unknown as BotContext;
@@ -138,13 +204,12 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
   beforeEach(() => {
     state.toggles.length = 0;
     state.timezoneOffset = null;
-    // Без отметки не запускаются фоновые начисления с настоящей базой.
-    state.toggleResult = false;
+    state.log = null;
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
   });
   afterEach(() => {
     state.timezoneOffset = 180;
-    state.toggleResult = true;
+    state.log = null;
     vi.useRealTimers();
   });
 
@@ -155,13 +220,13 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
       callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 30) / 1000 } },
     } as unknown as BotContext;
     await handleHabitToggle(night, 6, 'habit_reminder');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-11']]);
+    expect(state.toggles).toEqual([[6, 180, '2026-01-11', 'add']]);
   });
 
   it('отметка из списка считает «сегодня» по Москве', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(Date.UTC(2026, 0, 10, 21, 30)));
     await handleHabitToggle(ctx, 6);
-    expect(state.toggles).toEqual([[6, 180, undefined]]);
+    expect(state.toggles).toEqual([[6, 180, undefined, 'cycle']]);
   });
 });

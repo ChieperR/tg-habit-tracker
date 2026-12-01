@@ -167,8 +167,9 @@ export const getWeeklyData = async (
   // только если продлевает стрик привычки, а он может начаться раньше недели.
   const [logs, firstCompletions, freezeUsages] = await Promise.all([
     prisma.habitLog.findMany({
-      where: { habitId: { in: habitIds }, completed: true, date: { lte: weekEnd } },
-      select: { habitId: true, date: true, completed: true },
+      // Любая отметка дня — 🟢, в том числе часть отметок у привычки на несколько раз в день.
+      where: { habitId: { in: habitIds }, count: { gt: 0 }, date: { lte: weekEnd } },
+      select: { habitId: true, date: true, completed: true, count: true },
     }),
     prisma.habitLog.groupBy({
       by: ['habitId'],

@@ -6,10 +6,11 @@ import { showStats } from '../commands/stats.js';
 import { showWeekly, getPrevWeekStart, getNextWeekStart } from '../commands/weekly.js';
 import { showSettings } from '../commands/settings.js';
 import { handleHelp } from '../commands/help.js';
-import { handleHabitToggle, handleHabitDeletePrompt, handleHabitConfirmDelete, handleHabitGraduatePrompt, handleHabitConfirmGraduate, handleHabitDetails, handleHabitReminders, handleHabitReminderDelete } from './handlers/habitCallbacks.js';
+import { handleHabitToggle, handleHabitDeletePrompt, handleHabitConfirmDelete, handleHabitGraduatePrompt, handleHabitConfirmGraduate, handleHabitTimes, handleHabitTimesSet, handleHabitDetails, handleHabitReminders, handleHabitReminderDelete } from './handlers/habitCallbacks.js';
 import { handleSettingsCallback } from './handlers/settingsCallbacks.js';
 import { getHabitReminders } from '../../services/habitService.js';
 import { showMainMenu } from './handlers/navigationCallbacks.js';
+import { CANCEL_CONVERSATION_CB, closeCancelledPrompt } from '../conversations/cancelHelper.js';
 
 /**
  * Главный обработчик всех callback запросов (тонкий роутер)
@@ -34,10 +35,10 @@ export const handleCallback = async (ctx: BotContext): Promise<void> => {
 
   // Кнопка «❌ Отмена» из conversation. Обычно ловится внутри активного
   // conversation. Если докатилась до этого роутера — значит conversation
-  // уже закрылся (рестарт бота, истёк, race) — тихо acknowledge, чтобы
-  // у юзера не висел spinner на кнопке.
-  if (data === 'cancel_conv') {
-    await safeAnswerCallback(ctx);
+  // уже закрылся (рестарт бота, истёк, race): отменять нечего, но кнопка
+  // должна отработать так же — тост и убрать сообщение с вопросом.
+  if (data === CANCEL_CONVERSATION_CB) {
+    await closeCancelledPrompt(ctx);
     return;
   }
 
@@ -82,6 +83,14 @@ export const handleCallback = async (ctx: BotContext): Promise<void> => {
       case 'habit_rename':
         await ctx.answerCallbackQuery();
         await ctx.conversation.enter('renameHabit');
+        break;
+
+      case 'habit_times':
+        await handleHabitTimes(ctx, action.habitId);
+        break;
+
+      case 'habit_times_set':
+        await handleHabitTimesSet(ctx, action.habitId, action.times);
         break;
 
       case 'habit_emoji':

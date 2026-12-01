@@ -46,6 +46,9 @@ const todayHabits: HabitWithTodayStatus[] = [
     completedToday: false,
     isDueToday: true,
     reminderTimes: [],
+    timesPerDay: 1,
+    doneCount: 0,
+    targetToday: 1,
   },
 ];
 
