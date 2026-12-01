@@ -6,21 +6,19 @@ const buttons = (kb: InlineKeyboard): Array<[string, string]> =>
   kb.inline_keyboard.flat().map((b) => [b.text, 'callback_data' in b ? b.callback_data ?? '' : '']);
 
 describe('создание привычки: сколько раз в день', () => {
-  it('на шаге частоты одна необязательная кнопка, остальное как раньше', () => {
+  it('экран частоты без лишних кнопок: число раз спрашивается отдельным шагом', () => {
     expect(buttons(createFrequencyTypeKeyboard()).map(([t]) => t)).toEqual([
       '📅 Ежедневно',
       '🔄 Раз в N дней',
       '📆 Определённые дни недели',
-      '🔁 Несколько раз в день',
       '❌ Отмена',
     ]);
-    expect(buttons(createFrequencyTypeKeyboard(2))).toContainEqual(['🔁 2 раза в день · изменить', 'freqtype:times']);
   });
 
-  it('выбор числа: текущее отмечено, «Назад» возвращает к частоте', () => {
-    expect(buttons(createNewHabitTimesKeyboard(2, 5))).toEqual([
-      ['1', 'freqtype:times:1'],
-      ['✅ 2', 'freqtype:times:2'],
+  it('шаг «Сколько раз в день?»: 1 отмечено как обычный вариант, «Назад» возвращает к частоте', () => {
+    expect(buttons(createNewHabitTimesKeyboard(1, 5))).toEqual([
+      ['✅ 1', 'freqtype:times:1'],
+      ['2', 'freqtype:times:2'],
       ['3', 'freqtype:times:3'],
       ['4', 'freqtype:times:4'],
       ['5', 'freqtype:times:5'],

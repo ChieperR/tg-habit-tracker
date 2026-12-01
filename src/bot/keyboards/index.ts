@@ -3,7 +3,7 @@ import { differenceInDays, parse } from 'date-fns';
 import { HabitWithTodayStatus } from '../../types/index.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { formatDayLabel, getPrevDate, getNextDate } from '../../utils/date.js';
-import { formatDayProgress, formatTimesPerDay } from '../../utils/format.js';
+import { formatDayProgress } from '../../utils/format.js';
 
 /**
  * Клавиатуры для бота
@@ -243,18 +243,13 @@ export const createWeeklyKeyboard = (weekStartMonday: string): InlineKeyboard =>
  * Создаёт клавиатуру выбора типа частоты
  * @returns Inline клавиатура
  */
-export const createFrequencyTypeKeyboard = (timesPerDay: number = 1): InlineKeyboard => {
+export const createFrequencyTypeKeyboard = (): InlineKeyboard => {
   return new InlineKeyboard()
     .text('📅 Ежедневно', 'freqtype:daily')
     .row()
     .text('🔄 Раз в N дней', 'freqtype:interval')
     .row()
     .text('📆 Определённые дни недели', 'freqtype:weekdays')
-    .row()
-    .text(
-      timesPerDay > 1 ? `🔁 ${formatTimesPerDay(timesPerDay)} · изменить` : '🔁 Несколько раз в день',
-      'freqtype:times'
-    )
     .row()
     .text('❌ Отмена', serializeCallback({ type: 'back_to_menu' }));
 };
