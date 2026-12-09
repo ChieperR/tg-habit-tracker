@@ -170,6 +170,14 @@ export type CallbackAction =
   | { type: 'habit_emoji'; habitId: number }
   | { type: 'habit_times'; habitId: number }
   | { type: 'habit_times_set'; habitId: number; times: number }
+  | { type: 'habit_reward'; habitId: number }
+  | { type: 'habit_reward_set'; habitId: number; amount: number }
+  | { type: 'habit_sleep'; habitId: number }
+  | { type: 'habit_sleep_set'; habitId: number; time: string | null }
+  | { type: 'piggy' }
+  | { type: 'piggy_take'; amount?: number }
+  | { type: 'piggy_take_custom' }
+  | { type: 'piggy_goal' }
   | { type: 'stats' }
   | { type: 'weekly_show'; weekStart?: string }
   | { type: 'weekly_prev'; weekStart: string }

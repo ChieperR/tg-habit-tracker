@@ -10,6 +10,7 @@ import {
   DEFAULT_TIMEZONE_OFFSET,
 } from '../utils/date.js';
 import { MAX_HABIT_REMINDERS, initialLastSentDate, nowInTimezone, sortTimes } from './reminder/habitReminderSlots.js';
+import { syncHabitReward } from './piggyService.js';
 
 /**
  * Сервис для работы с привычками
@@ -135,6 +136,8 @@ export type MarkResult = {
   previousCount: number;
   /** Нажатие что-то изменило */
   changed: boolean;
+  /** Сколько ₽ упало в копилку этим нажатием (0 — ничего) */
+  reward?: number;
 };
 
 /**
@@ -189,7 +192,9 @@ export const markHabit = async (
       create: { habitId, date: targetDate, count, target, completed },
       update: { count, completed, markedAt: new Date() },
     });
-    return { count, target, completed, wasCompleted, previousCount: current, changed: true };
+    const reward =
+      completed !== wasCompleted ? await syncHabitReward(tx, habitId, targetDate, completed) : 0;
+    return { count, target, completed, wasCompleted, previousCount: current, changed: true, reward };
   });
 };
 
@@ -222,6 +227,7 @@ export const setHabitTimesPerDay = async (
     if (!log) return { kind: 'ok', today, becameCompleted: false };
     const completed = log.count >= n;
     await tx.habitLog.update({ where: { id: log.id }, data: { target: n, completed } });
+    if (completed !== log.completed) await syncHabitReward(tx, habitId, today, completed);
     return { kind: 'ok', today, becameCompleted: completed && !log.completed };
   });
 };

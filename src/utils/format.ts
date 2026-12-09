@@ -59,3 +59,14 @@ const formatScheduleDays = (habit: {
       return '';
   }
 };
+
+/** Pure: «12 400 ₽» */
+export const formatRub = (n: number): string =>
+  `${Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ')} ₽`;
+
+/** Pure: полоска прогресса из 10 клеток */
+export const progressBar = (value: number, goal: number, cells = 10): string => {
+  const ratio = goal > 0 ? Math.min(Math.max(value / goal, 0), 1) : 0;
+  const filled = value > 0 ? Math.max(1, Math.round(ratio * cells)) : 0;
+  return '▓'.repeat(filled) + '░'.repeat(cells - filled);
+};

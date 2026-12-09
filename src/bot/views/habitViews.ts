@@ -22,6 +22,8 @@ type ViewHabit = {
   frequencyDays: number;
   weekdays: string | null;
   timesPerDay: number;
+  reward?: number | null;
+  sleepBefore?: string | null;
 };
 
 /** Строка про напоминания в деталях привычки. */
@@ -35,8 +37,9 @@ const formatReminderLine = (times: string[]): string => {
  * Экран деталей привычки: расписание, напоминания и кнопки настроек.
  * @param habit - Привычка
  * @param times - Времена напоминаний по возрастанию
+ * @param sleepLinked - У юзера подключены часы
  */
-export const buildHabitDetailsView = (habit: ViewHabit, times: string[]): HabitView => ({
+export const buildHabitDetailsView = (habit: ViewHabit, times: string[], sleepLinked = false): HabitView => ({
   text: [
     `⚙️ *${habit.emoji} ${escapeMarkdown(habit.name)}*`,
     '',
@@ -47,6 +50,9 @@ export const buildHabitDetailsView = (habit: ViewHabit, times: string[]): HabitV
     habitId: habit.id,
     reminderCount: times.length,
     timesPerDay: habit.timesPerDay,
+    reward: habit.reward ?? null,
+    sleepBefore: habit.sleepBefore ?? null,
+    sleepLinked,
   }),
 });
 

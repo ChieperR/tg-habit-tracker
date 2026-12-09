@@ -23,6 +23,8 @@ Users can create habits with flexible schedules (daily / every N days / specific
 - **Расписание привычки**: daily / interval (раз в N дней) / weekdays (конкретные дни недели)
 - **Отметка выполнения**: inline-кнопка `✅` в `/habits`, в evening reminder (чеклист), в per-habit reminder, через weekly calendar
 - **Несколько раз в день**: `Habit.timesPerDay` (1–5), кнопка «🔁 Раз в день» в деталях; каждое нажатие — одна отметка (`markHabit`), прогресс «1/2». Подсчёт: стрик привычки — полный день +1, частичный держит, ноль отметок обрывает; общий стрик, график, неделя (🟢), пропуски и автозаморозка — любая отметка (`isMarked`); % за 30 дней — долей дня; «Всего выполнений» — отметки
+- **Копилка** (`/piggy`, `piggyService.ts`): у привычки `Habit.reward` — ₽ за выполненный день; начисление `PiggyEntry` (unique `[habitId, date]`) ставится и снимается вместе с выполнением дня внутри `markHabit` / `setHabitTimesPerDay` (`syncHabitReward`), сумма фиксируется в момент выполнения. «Забрал» — запись с минусом, деньги юзер переводит себе сам. Цель — `User.piggyGoalName/Amount`, полоска прогресса
+- **Сон с часов** (`sleepService.ts`, `http/sleepServer.ts`): мост Health Connect шлёт сессии сна на `POST /api/habits/sleep` с токеном из скрытой `/watch` (`User.sleepToken`). Ночь относится к вечеру, когда лёг (начало сна с 12:00 D до 12:00 D+1 → D), сессии с разрывом до часа склеиваются, за ночь берётся самый длинный сон, «уснул» = первая фаза сна. Привычка с `Habit.sleepBefore` отмечается сама, если уснул не позже порога: один раз на ночь (`SleepNight`), только последние 2 дня и не раньше создания привычки; снятую вручную отметку следующий синк не возвращает
 - **Backdating отметок до 7 дней** (PR #4) — юзер может отметить за прошлый день через weekly calendar
 - **Стрики per-habit** (HabitLog + unique constraint `[habitId, date]`) — отображаются в `/stats`
 - **Три типа напоминаний** с РАЗНЫМИ ролями (не путать!):
@@ -263,6 +265,9 @@ Model fields in schema: use `///` triple-slash comments (Prisma convention)
 | `habit_reminder_set` | Add reminder time(s) conversation |
 | `habit_reminder_change` / `habit_reminder_delete` | Change / remove one reminder time |
 | `weekly_show` / `weekly_prev` / `weekly_next` | Weekly calendar navigation |
+| `habit_reward` / `habit_reward_set` | Награда привычки в копилку (`h:rwd`) |
+| `habit_sleep` / `habit_sleep_set` | Отмечать по часам: уснул до… (`h:slp`, кнопка только при `sleepToken`) |
+| `piggy` / `piggy_take` / `piggy_take_custom` / `piggy_goal` | Копилка, «Забрал», своя сумма, цель (`pg…`) |
 | `stats` | Refresh stats view |
 | `settings_morning` / `settings_evening` | Set reminder time |
 | `settings_reminders_toggle` | Toggle all reminders |
@@ -280,6 +285,7 @@ Model fields in schema: use `///` triple-slash comments (Prisma convention)
 | `DATABASE_URL` | ✅ | SQLite path, e.g. `file:./database.db` |
 | `NODE_ENV` | ❌ | Set to `development` to enable `/daily` command |
 | `DEV` | ❌ | Alternative to `NODE_ENV=development` for dev mode |
+| `SLEEP_HTTP_PORT` | ❌ | Порт приёма сна от моста (127.0.0.1); не задан — приёма нет. Снаружи `/api/habits/sleep` проксирует nginx |
 
 ---
 

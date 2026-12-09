@@ -43,6 +43,22 @@ export const serializeCallback = (action: CallbackAction): string => {
       return `h:tpd:${action.habitId}`;
     case 'habit_times_set':
       return `h:tpd:${action.habitId}:${action.times}`;
+    case 'habit_reward':
+      return `h:rwd:${action.habitId}`;
+    case 'habit_reward_set':
+      return `h:rwd:${action.habitId}:${action.amount}`;
+    case 'habit_sleep':
+      return `h:slp:${action.habitId}`;
+    case 'habit_sleep_set':
+      return `h:slp:${action.habitId}:${action.time ? action.time.replace(':', '') : 'off'}`;
+    case 'piggy':
+      return 'pg';
+    case 'piggy_take':
+      return action.amount !== undefined ? `pg:t:${action.amount}` : 'pg:t';
+    case 'piggy_take_custom':
+      return 'pg:tc';
+    case 'piggy_goal':
+      return 'pg:g';
     case 'habit_reminders':
       return `h:rem:${action.habitId}`;
     case 'habit_reminder_set':
@@ -165,6 +181,23 @@ export const parseCallback = (data: string): CallbackAction | null => {
           if (isNaN(times)) return null;
           return { type: 'habit_times_set', habitId, times };
         }
+        case 'rwd': {
+          const habitId = parseInt(parts[2] ?? '', 10);
+          if (isNaN(habitId)) return null;
+          if (parts[3] === undefined) return { type: 'habit_reward', habitId };
+          const amount = parseInt(parts[3], 10);
+          if (isNaN(amount) || amount < 0) return null;
+          return { type: 'habit_reward_set', habitId, amount };
+        }
+        case 'slp': {
+          const habitId = parseInt(parts[2] ?? '', 10);
+          if (isNaN(habitId)) return null;
+          const t = parts[3];
+          if (t === undefined) return { type: 'habit_sleep', habitId };
+          if (t === 'off') return { type: 'habit_sleep_set', habitId, time: null };
+          if (!/^\d{4}$/.test(t)) return null;
+          return { type: 'habit_sleep_set', habitId, time: `${t.slice(0, 2)}:${t.slice(2)}` };
+        }
         case 'emo': {
           const habitId = parseInt(parts[2] ?? '', 10);
           if (isNaN(habitId)) return null;
@@ -255,6 +288,19 @@ export const parseCallback = (data: string): CallbackAction | null => {
         const feedbackId = parseInt(parts[2] ?? '', 10);
         if (isNaN(feedbackId)) return null;
         return { type: 'feedback_admin_seen', feedbackId };
+      }
+      return null;
+    }
+    case 'pg': {
+      const sub = parts[1];
+      if (sub === undefined) return { type: 'piggy' };
+      if (sub === 'g') return { type: 'piggy_goal' };
+      if (sub === 'tc') return { type: 'piggy_take_custom' };
+      if (sub === 't') {
+        if (parts[2] === undefined) return { type: 'piggy_take' };
+        const amount = parseInt(parts[2], 10);
+        if (isNaN(amount) || amount <= 0) return null;
+        return { type: 'piggy_take', amount };
       }
       return null;
     }

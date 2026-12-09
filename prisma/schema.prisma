@@ -43,6 +43,12 @@ model User {
   freezeCount             Int       @default(0)
   /// Чекпоинт последнего overall-стрика на котором начислялась заморозка (для earn каждые 5 дней)
   lastFreezeEarnStreakDay Int       @default(0)
+  /// Цель копилки: на что копит
+  piggyGoalName           String?
+  /// Цель копилки: сколько стоит
+  piggyGoalAmount         Int?
+  /// Токен моста с часами (сон из Health Connect), null = не подключён
+  sleepToken              String?
   /// Дата создания аккаунта
   createdAt               DateTime  @default(now())
 
@@ -56,6 +62,46 @@ model User {
   achievementEvents AchievementEvent[]
   /// Использованные заморозки
   freezeUsages      FreezeUsage[]
+  /// Начисления и списания копилки
+  piggyEntries      PiggyEntry[]
+  /// Ночи по данным часов
+  sleepNights       SleepNight[]
+
+  @@index([sleepToken])
+}
+
+/// Копилка: начисление за выполненный день привычки (+) или «Забрал» (−)
+model PiggyEntry {
+  id        Int      @id @default(autoincrement())
+  /// Сумма: плюс — начисление, минус — забрал
+  amount    Int
+  /// Привычка, за которую начислено (null у «Забрал»)
+  habitId   Int?
+  /// День привычки YYYY-MM-DD (null у «Забрал»)
+  date      String?
+  createdAt DateTime @default(now())
+
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int
+
+  /// За один день привычки — одно начисление
+  @@unique([habitId, date])
+  @@index([userId])
+}
+
+/// Ночь по данным часов: когда уснул. Ночь относится к вечеру, когда лёг
+model SleepNight {
+  id        Int      @id @default(autoincrement())
+  /// Вечер, к которому относится ночь (YYYY-MM-DD в поясе пользователя)
+  date      String
+  /// Когда уснул
+  asleepAt  DateTime
+  createdAt DateTime @default(now())
+
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int
+
+  @@unique([userId, date])
 }
 
 /// Достижение milestone'а (per-habit или overall). Создаётся один раз на (scope, habitId, milestone) — unique constraint обеспечивает идемпотентность при повторных callback'ах.
@@ -188,6 +234,10 @@ model Habit {
   deletedDate           String?
   /// Сколько отметок нужно за день, чтобы день засчитался (1–5)
   timesPerDay           Int      @default(1)
+  /// Награда в копилку за выполненный день, null = без награды
+  reward                Int?
+  /// Отмечать по сну с часов: уснул не позже этого времени (HH:MM), null = вручную
+  sleepBefore           String?
   /// Привычка завершена как внедрённая (isActive = false, deletedDate — день завершения)
   graduated             Boolean  @default(false)
   /// Дата создания

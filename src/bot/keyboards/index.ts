@@ -3,7 +3,7 @@ import { differenceInDays, parse } from 'date-fns';
 import { HabitWithTodayStatus } from '../../types/index.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { formatDayLabel, getPrevDate, getNextDate } from '../../utils/date.js';
-import { formatDayProgress } from '../../utils/format.js';
+import { formatDayProgress, formatRub } from '../../utils/format.js';
 
 /**
  * Клавиатуры для бота
@@ -312,6 +312,12 @@ export type HabitDetailsKeyboardParams = {
   reminderCount: number;
   /** Сколько раз в день нужно выполнять */
   timesPerDay: number;
+  /** Награда в копилку за выполненный день */
+  reward?: number | null;
+  /** Отмечать по сну с часов: уснул до этого времени */
+  sleepBefore?: string | null;
+  /** У юзера подключены часы — показывать кнопку сна */
+  sleepLinked?: boolean;
 };
 
 /**
@@ -320,7 +326,7 @@ export type HabitDetailsKeyboardParams = {
  * @returns Inline клавиатура
  */
 export const createHabitDetailsKeyboard = (params: HabitDetailsKeyboardParams): InlineKeyboard => {
-  const { habitId, reminderCount, timesPerDay } = params;
+  const { habitId, reminderCount, timesPerDay, reward, sleepBefore, sleepLinked } = params;
   const keyboard = new InlineKeyboard();
 
   if (reminderCount > 0) {
@@ -336,6 +342,14 @@ export const createHabitDetailsKeyboard = (params: HabitDetailsKeyboardParams): 
   keyboard
     .text(`🔁 Раз в день: ${timesPerDay}`, serializeCallback({ type: 'habit_times', habitId }))
     .row()
+    .text(reward ? `🐷 Награда: ${formatRub(reward)}` : '🐷 Награда в копилку', serializeCallback({ type: 'habit_reward', habitId }))
+    .row();
+  if (sleepLinked) {
+    keyboard
+      .text(sleepBefore ? `🌙 По часам: до ${sleepBefore}` : '🌙 Отмечать по часам', serializeCallback({ type: 'habit_sleep', habitId }))
+      .row();
+  }
+  keyboard
     .text('✏️ Переименовать', serializeCallback({ type: 'habit_rename', habitId }))
     .text('🎨 Сменить эмодзи', serializeCallback({ type: 'habit_emoji', habitId }))
     .row()
@@ -435,3 +449,78 @@ export const createEmojiKeyboard = (
     .row()
     .text('❌ Отмена', cancelCallback);
 };
+
+/** Суммы награды на выбор */
+export const REWARD_CHOICES = [50, 100, 200, 300, 400, 500, 1000];
+
+/**
+ * Клавиатура выбора награды привычки
+ * @param habitId - ID привычки
+ * @param current - Текущая награда (null — без награды)
+ * @returns Inline клавиатура
+ */
+export const createHabitRewardKeyboard = (habitId: number, current: number | null): InlineKeyboard => {
+  const keyboard = new InlineKeyboard();
+  REWARD_CHOICES.forEach((n, i) => {
+    const label = n === current ? `✅ ${formatRub(n)}` : formatRub(n);
+    keyboard.text(label, serializeCallback({ type: 'habit_reward_set', habitId, amount: n }));
+    if (i % 4 === 3) keyboard.row();
+  });
+  keyboard.row();
+  if (current) keyboard.text('🚫 Без награды', serializeCallback({ type: 'habit_reward_set', habitId, amount: 0 })).row();
+  return keyboard
+    .text('🐷 Копилка', serializeCallback({ type: 'piggy' }))
+    .text('◀️ Назад', serializeCallback({ type: 'habit_details', habitId }));
+};
+
+/** Пороги «уснул до» на выбор */
+export const SLEEP_CHOICES = ['23:00', '23:30', '00:00', '00:30', '01:00', '01:30'];
+
+/**
+ * Клавиатура выбора порога «уснул до»
+ * @param habitId - ID привычки
+ * @param current - Текущий порог (null — отмечать вручную)
+ * @returns Inline клавиатура
+ */
+export const createHabitSleepKeyboard = (habitId: number, current: string | null): InlineKeyboard => {
+  const keyboard = new InlineKeyboard();
+  SLEEP_CHOICES.forEach((t, i) => {
+    keyboard.text(t === current ? `✅ ${t}` : t, serializeCallback({ type: 'habit_sleep_set', habitId, time: t }));
+    if (i % 3 === 2) keyboard.row();
+  });
+  if (current) keyboard.text('✋ Отмечать вручную', serializeCallback({ type: 'habit_sleep_set', habitId, time: null })).row();
+  return keyboard.text('◀️ Назад', serializeCallback({ type: 'habit_details', habitId }));
+};
+
+/**
+ * Клавиатура экрана копилки
+ * @param balance - Сколько в копилке
+ * @param hasGoal - Цель задана
+ * @returns Inline клавиатура
+ */
+export const createPiggyKeyboard = (balance: number, hasGoal: boolean): InlineKeyboard => {
+  const keyboard = new InlineKeyboard();
+  if (balance > 0) keyboard.text('💸 Забрал', serializeCallback({ type: 'piggy_take' }));
+  keyboard.text(hasGoal ? '🎯 Сменить цель' : '🎯 Задать цель', serializeCallback({ type: 'piggy_goal' }));
+  return keyboard.row().text('◀️ В меню', serializeCallback({ type: 'back_to_menu' }));
+};
+
+/**
+ * Клавиатура «Забрал»: всё или другую сумму
+ * @param balance - Сколько в копилке
+ * @returns Inline клавиатура
+ */
+export const createPiggyTakeKeyboard = (balance: number): InlineKeyboard =>
+  new InlineKeyboard()
+    .text(`Всё – ${formatRub(balance)}`, serializeCallback({ type: 'piggy_take', amount: balance }))
+    .row()
+    .text('✏️ Другую сумму', serializeCallback({ type: 'piggy_take_custom' }))
+    .row()
+    .text('◀️ Назад', serializeCallback({ type: 'piggy' }));
+
+/**
+ * Кнопка под сообщением о награде: открыть копилку
+ * @returns Inline клавиатура
+ */
+export const createOpenPiggyKeyboard = (): InlineKeyboard =>
+  new InlineKeyboard().text('🐷 Копилка', serializeCallback({ type: 'piggy' }));

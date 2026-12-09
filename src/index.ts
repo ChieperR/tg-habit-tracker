@@ -3,6 +3,7 @@ import { createAdminBot, setAdminCommands } from './bot/admin/index.js';
 import { initDatabase, closeDatabase } from './db/index.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { initFeedbackBots } from './services/feedbackTransport.js';
+import { startSleepServer } from './http/sleepServer.js';
 
 /**
  * Точка входа приложения
@@ -60,11 +61,16 @@ const main = async (): Promise<void> => {
   // Запускаем планировщик напоминаний
   startScheduler(bot);
 
+  // Приём сна от моста с часами (если задан порт)
+  const sleepPort = parseInt(process.env.SLEEP_HTTP_PORT ?? '', 10);
+  const sleepServer = Number.isFinite(sleepPort) && sleepPort > 0 ? startSleepServer(bot.api, sleepPort) : null;
+
   // Обработка graceful shutdown
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`\n📴 Получен сигнал ${signal}, завершение работы...`);
 
     stopScheduler();
+    sleepServer?.close();
     bot.stop();
     if (adminBot) adminBot.stop();
     await closeDatabase();

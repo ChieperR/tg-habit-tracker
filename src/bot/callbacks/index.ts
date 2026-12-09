@@ -10,6 +10,7 @@ import { handleHabitToggle, handleHabitDeletePrompt, handleHabitConfirmDelete, h
 import { handleSettingsCallback } from './handlers/settingsCallbacks.js';
 import { getHabitReminders } from '../../services/habitService.js';
 import { showMainMenu } from './handlers/navigationCallbacks.js';
+import { handlePiggy, handlePiggyTake, handleHabitReward, handleHabitRewardSet, handleHabitSleep, handleHabitSleepSet } from './handlers/piggyCallbacks.js';
 import { CANCEL_CONVERSATION_CB, closeCancelledPrompt } from '../conversations/cancelHelper.js';
 
 /**
@@ -87,6 +88,40 @@ export const handleCallback = async (ctx: BotContext): Promise<void> => {
 
       case 'habit_times':
         await handleHabitTimes(ctx, action.habitId);
+        break;
+
+      case 'habit_reward':
+        await handleHabitReward(ctx, action.habitId);
+        break;
+
+      case 'habit_reward_set':
+        await handleHabitRewardSet(ctx, action.habitId, action.amount);
+        break;
+
+      case 'habit_sleep':
+        await handleHabitSleep(ctx, action.habitId);
+        break;
+
+      case 'habit_sleep_set':
+        await handleHabitSleepSet(ctx, action.habitId, action.time);
+        break;
+
+      case 'piggy':
+        await handlePiggy(ctx);
+        break;
+
+      case 'piggy_take':
+        await handlePiggyTake(ctx, action.amount);
+        break;
+
+      case 'piggy_take_custom':
+        await ctx.answerCallbackQuery();
+        await ctx.conversation.enter('piggyTake');
+        break;
+
+      case 'piggy_goal':
+        await ctx.answerCallbackQuery();
+        await ctx.conversation.enter('piggyGoal');
         break;
 
       case 'habit_times_set':

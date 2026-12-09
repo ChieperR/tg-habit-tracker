@@ -9,6 +9,7 @@ import { handleSettings } from './commands/settings.js';
 import { handleDaily } from './commands/daily.js';
 import { handleChangelog } from './commands/changelog.js';
 import { handleFeedback } from './commands/feedback.js';
+import { handlePiggyCommand, handleWatchCommand } from './commands/piggy.js';
 import { handleCallback } from './callbacks/index.js';
 import { handleTimezoneInput } from './handlers/timezoneInput.js';
 import {
@@ -21,6 +22,8 @@ import {
   setTimezoneConversation,
   setHabitReminderConversation,
   changeHabitReminderConversation,
+  piggyGoalConversation,
+  piggyTakeConversation,
 } from './conversations/index.js';
 
 /**
@@ -68,6 +71,8 @@ export const createBot = (token: string): Bot<BotContext> => {
   bot.use(createConversation(setTimezoneConversation, 'setTimezone'));
   bot.use(createConversation(setHabitReminderConversation, 'setHabitReminder'));
   bot.use(createConversation(changeHabitReminderConversation, 'changeHabitReminder'));
+  bot.use(createConversation(piggyGoalConversation, 'piggyGoal'));
+  bot.use(createConversation(piggyTakeConversation, 'piggyTake'));
 
   // Команды
   bot.command('start', handleStart);
@@ -76,6 +81,10 @@ export const createBot = (token: string): Bot<BotContext> => {
   bot.command('stats', handleStats);
   bot.command('settings', handleSettings);
   bot.command('feedback', handleFeedback);
+  bot.command('piggy', handlePiggyCommand);
+
+  // Токен моста с часами: не в меню, нужен только тем, у кого стоит мост
+  bot.command('watch', handleWatchCommand);
 
   // Changelog (не в setMyCommands — доступна только через баннер)
   bot.command('changelog', handleChangelog);
@@ -114,6 +123,7 @@ export const setCommands = async (bot: Bot<BotContext>): Promise<void> => {
     { command: 'start', description: '🏠 Главное меню' },
     { command: 'habits', description: '📝 Мои привычки' },
     { command: 'stats', description: '📊 Статистика' },
+    { command: 'piggy', description: '🐷 Копилка' },
     { command: 'settings', description: '⚙️ Настройки' },
     { command: 'feedback', description: '💬 Оставить фидбэк' },
     { command: 'help', description: '📖 Справка' },

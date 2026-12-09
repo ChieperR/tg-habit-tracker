@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatScheduleText, formatTimesPerDay, formatDayProgress } from './format.js';
+import { formatScheduleText, formatTimesPerDay, formatDayProgress, formatRub, progressBar } from './format.js';
 
 describe('formatScheduleText', () => {
   it('daily → ежедневно', () => {
@@ -41,5 +41,17 @@ describe('несколько раз в день', () => {
   it('formatScheduleText дописывает число раз', () => {
     expect(formatScheduleText({ frequencyType: 'daily', frequencyDays: 1, weekdays: null, timesPerDay: 2 })).toBe('ежедневно, 2 раза в день');
     expect(formatScheduleText({ frequencyType: 'daily', frequencyDays: 1, weekdays: null, timesPerDay: 1 })).toBe('ежедневно');
+  });
+});
+
+describe('formatRub / progressBar', () => {
+  it('рубли с пробелами', () => {
+    expect(formatRub(12400)).toBe('12 400 ₽');
+    expect(formatRub(400)).toBe('400 ₽');
+  });
+  it('полоска', () => {
+    expect(progressBar(0, 1000)).toBe('░░░░░░░░░░');
+    expect(progressBar(500, 1000)).toBe('▓▓▓▓▓░░░░░');
+    expect(progressBar(5000, 1000)).toBe('▓▓▓▓▓▓▓▓▓▓');
   });
 });

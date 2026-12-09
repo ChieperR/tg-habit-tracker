@@ -1,4 +1,4 @@
-import { InlineKeyboard } from 'grammy';
+import { type Api, InlineKeyboard } from 'grammy';
 import { BotContext } from '../../../types/index.js';
 import { serializeCallback } from '../../../utils/callback.js';
 import { safeEditMessage, safeAnswerCallback } from '../../../utils/telegram.js';
@@ -9,7 +9,7 @@ import { trackEvent } from '../../../services/analyticsService.js';
 import { showHabitsList } from '../../commands/habits.js';
 import { createEveningChecklistKeyboard, createDeleteConfirmKeyboard, createHabitCreatedKeyboard, createGraduateConfirmKeyboard, createGraduatedKeyboard } from '../../keyboards/index.js';
 import { getGraduatedHabitSummary } from '../../../services/statsService.js';
-import { formatDayProgress, formatScheduleText, formatTimesPerDay } from '../../../utils/format.js';
+import { formatDayProgress, formatRub, formatScheduleText, formatTimesPerDay } from '../../../utils/format.js';
 import { escapeMarkdown } from '../../../utils/telegram.js';
 import { prisma } from '../../../db/index.js';
 import { formatYMDUtc, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
@@ -97,13 +97,13 @@ export const handleHabitToggle = async (
     void trackEvent(user.id, 'checkin', { habitId, source: source ?? 'habit_list' });
   }
 
-  await safeAnswerCallback(ctx, statusText);
+  await safeAnswerCallback(ctx, mark.reward ? `${statusText} 🐷 +${formatRub(mark.reward)}` : statusText);
 
   // Streak-machinery: milestone delivery + freeze refund + freeze earn.
   const streakSideEffects =
     becameMarked || becameCompleted
       ? processStreakSideEffects(
-          ctx,
+          ctx.api,
           user.id,
           user.telegramId,
           habitId,
@@ -223,8 +223,8 @@ export const handleHabitToggle = async (
  *
  * Fire-and-forget из основного callback'а — ошибки логируются, не блокируют UX.
  */
-const processStreakSideEffects = async (
-  ctx: BotContext,
+export const processStreakSideEffects = async (
+  api: Api,
   userId: number,
   telegramId: bigint,
   habitId: number,
@@ -279,7 +279,7 @@ const processStreakSideEffects = async (
       try {
         // Plain text — без parse_mode, чтобы не упасть если в будущем в шаблон
         // добавят непарный * или _.
-        await ctx.api.sendMessage(telegramId.toString(), text);
+        await api.sendMessage(telegramId.toString(), text);
       } catch (err) {
         console.error('[freeze] failed to send earned notification:', err);
       }
@@ -289,7 +289,7 @@ const processStreakSideEffects = async (
     // backdated отметка тригерила milestone именно того дня. Если юзер
     // отметил за вчера, стрик считается на вчера; если за сегодня (или
     // без указания даты) targetDate=todayDate, поведение прежнее.
-    await detectAndSendMilestones(ctx.api, telegramId, userId, habitId, targetDate, {
+    await detectAndSendMilestones(api, telegramId, userId, habitId, targetDate, {
       perHabit: dayCompleted,
     });
   } catch (err) {
@@ -427,7 +427,7 @@ export const handleHabitDetails = async (ctx: BotContext, habitId: number): Prom
 
   await ctx.answerCallbackQuery();
   const reminders = await getHabitReminders(habitId);
-  const view = buildHabitDetailsView(habit, reminders.map((r) => r.time));
+  const view = buildHabitDetailsView(habit, reminders.map((r) => r.time), user.sleepToken !== null);
   await safeEditMessage(ctx, view.text, { parse_mode: 'Markdown', reply_markup: view.keyboard });
 };
 
@@ -483,7 +483,7 @@ export const handleHabitTimesSet = async (ctx: BotContext, habitId: number, time
   }
   if (result.becameCompleted) {
     void processStreakSideEffects(
-      ctx,
+      ctx.api,
       user.id,
       user.telegramId,
       habitId,
@@ -496,7 +496,7 @@ export const handleHabitTimesSet = async (ctx: BotContext, habitId: number, time
 
   await safeAnswerCallback(ctx, habit.timesPerDay > 1 ? `🔁 Теперь ${formatTimesPerDay(habit.timesPerDay)}` : '🔁 Теперь раз в день');
   const reminders = await getHabitReminders(habitId);
-  const view = buildHabitDetailsView(habit, reminders.map((r) => r.time));
+  const view = buildHabitDetailsView(habit, reminders.map((r) => r.time), user.sleepToken !== null);
   await safeEditMessage(ctx, view.text, { parse_mode: 'Markdown', reply_markup: view.keyboard });
 };
 
