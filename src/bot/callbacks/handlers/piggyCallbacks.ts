@@ -68,8 +68,8 @@ export const handlePiggyTake = async (ctx: BotContext, amount?: number): Promise
     });
     return;
   }
-  const left = await withdrawPiggy(user.id, amount);
-  await safeAnswerCallback(ctx, `💸 Забрал ${formatRub(balance - left)}`);
+  const { taken } = await withdrawPiggy(user.id, amount);
+  await safeAnswerCallback(ctx, `💸 Забрал ${formatRub(taken)}`);
   const view = buildPiggyView(await loadPiggyView(user));
   await safeEditMessage(ctx, view.text, { parse_mode: 'Markdown', reply_markup: view.keyboard });
 };

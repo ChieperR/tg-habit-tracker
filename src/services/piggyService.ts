@@ -43,14 +43,14 @@ export const getPiggyBalance = async (userId: number): Promise<number> => {
   return agg._sum.amount ?? 0;
 };
 
-/** «Забрал»: списывает сумму (не больше, чем лежит). Возвращает остаток */
-export const withdrawPiggy = async (userId: number, amount: number): Promise<number> =>
+/** «Забрал»: списывает сумму (не больше, чем лежит) */
+export const withdrawPiggy = async (userId: number, amount: number): Promise<{ taken: number; left: number }> =>
   prisma.$transaction(async (tx) => {
     const agg = await tx.piggyEntry.aggregate({ where: { userId }, _sum: { amount: true } });
     const balance = agg._sum.amount ?? 0;
-    const take = Math.min(Math.max(Math.floor(amount), 0), balance);
-    if (take > 0) await tx.piggyEntry.create({ data: { userId, amount: -take } });
-    return balance - take;
+    const taken = Math.min(Math.max(Math.floor(amount), 0), balance);
+    if (taken > 0) await tx.piggyEntry.create({ data: { userId, amount: -taken } });
+    return { taken, left: balance - taken };
   });
 
 /** Цель копилки; null — убрать цель */

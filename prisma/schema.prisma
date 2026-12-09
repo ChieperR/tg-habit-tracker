@@ -104,6 +104,19 @@ model SleepNight {
   @@unique([userId, date])
 }
 
+/// Привычка уже отмечалась по сну за эту ночь: второй раз не отмечается, даже если отметку сняли
+model SleepAutoMark {
+  id        Int      @id @default(autoincrement())
+  /// Вечер, к которому относится ночь (YYYY-MM-DD)
+  date      String
+  createdAt DateTime @default(now())
+
+  habit   Habit @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  habitId Int
+
+  @@unique([habitId, date])
+}
+
 /// Достижение milestone'а (per-habit или overall). Создаётся один раз на (scope, habitId, milestone) — unique constraint обеспечивает идемпотентность при повторных callback'ах.
 model AchievementEvent {
   id         Int      @id @default(autoincrement())
@@ -251,6 +264,8 @@ model Habit {
   logs      HabitLog[]
   /// Персональные напоминания (по одному на время дня)
   reminders HabitReminder[]
+  /// Ночи, за которые привычка уже отмечалась по сну
+  sleepAutoMarks SleepAutoMark[]
 }
 
 /// Персональное напоминание привычки на одно время дня. У привычки их может быть несколько

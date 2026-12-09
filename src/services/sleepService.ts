@@ -6,7 +6,9 @@
 
 import { randomBytes } from 'node:crypto';
 import { prisma } from '../db/index.js';
-import { DEFAULT_TIMEZONE_OFFSET, formatYMDUtc, getTodayDate, getDateDaysAgo, parseTime } from '../utils/date.js';
+import { Prisma } from '@prisma/client';
+import { DEFAULT_TIMEZONE_OFFSET, formatYMDUtc, getTodayDate, getDateDaysAgo, isHabitDueOnDate, parseTime } from '../utils/date.js';
+import type { FrequencyType } from '../types/index.js';
 import { markHabit } from './habitService.js';
 
 /** Сессия сна от моста */
@@ -37,6 +39,7 @@ export const groupNights = (sessions: SleepSessionInput[], timezoneOffset: numbe
     const last = blocks[blocks.length - 1];
     if (last && s.start.getTime() - last.end.getTime() <= MERGE_GAP_MS) {
       if (s.end > last.end) last.end = s.end;
+      if (s.asleep < last.asleep) last.asleep = s.asleep;
       continue;
     }
     blocks.push({ start: s.start, end: s.end, asleep: s.asleep });
@@ -74,36 +77,34 @@ export type SleepMark = {
   date: string;
   asleepAt: Date;
   reward: number;
+  /** День выполнен полностью */
+  completed: boolean;
 };
 
 /** Сколько дней назад ночь ещё отмечается автоматически */
 const AUTO_MARK_DAYS = 2;
 
 /**
- * Сохраняет ночи юзера и отмечает привычки «по сну». Ночь отмечается один раз —
- * когда впервые пришла вовремя, поэтому снятую вручную отметку следующий синк не
- * вернёт. Отмечаются только последние ночи и не раньше дня создания привычки.
+ * Сохраняет ночи юзера и отмечает привычки «по сну». За ночь привычка
+ * отмечается один раз (`SleepAutoMark`): снятую вручную отметку следующий синк
+ * не вернёт, а два одновременных синка не отметят дважды. Отмечаются только
+ * последние ночи, дни по расписанию привычки и не раньше дня её создания.
  */
 export const applySleep = async (
   userId: number,
   sessions: SleepSessionInput[],
   timezoneOffset: number = DEFAULT_TIMEZONE_OFFSET
 ): Promise<SleepMark[]> => {
-  const nights = groupNights(sessions, timezoneOffset);
+  const today = getTodayDate(timezoneOffset);
+  const oldest = getDateDaysAgo(AUTO_MARK_DAYS, timezoneOffset);
+  // Сегодняшняя ночь ещё не закончилась: дневной сон перебил бы ночной
+  const nights = groupNights(sessions, timezoneOffset).filter((n) => n.date < today);
   const habits = await prisma.habit.findMany({
     where: { userId, isActive: true, sleepBefore: { not: null } },
   });
-  const today = getTodayDate(timezoneOffset);
-  const oldest = getDateDaysAgo(AUTO_MARK_DAYS, timezoneOffset);
   const marks: SleepMark[] = [];
 
   for (const night of nights) {
-    // Сегодняшняя ночь ещё не закончилась: дневной сон перебил бы ночной
-    if (night.date >= today) continue;
-    const prev = await prisma.sleepNight.findUnique({
-      where: { userId_date: { userId, date: night.date } },
-    });
-    if (prev && prev.asleepAt.getTime() === night.asleepAt.getTime()) continue;
     await prisma.sleepNight.upsert({
       where: { userId_date: { userId, date: night.date } },
       create: { userId, date: night.date, asleepAt: night.asleepAt },
@@ -112,11 +113,28 @@ export const applySleep = async (
     if (night.date < oldest) continue;
 
     for (const h of habits) {
-      const before = h.sleepBefore as string;
-      if (!asleepInTime(night, before, timezoneOffset)) continue;
-      if (prev && asleepInTime({ date: prev.date, asleepAt: prev.asleepAt }, before, timezoneOffset)) continue;
+      if (!asleepInTime(night, h.sleepBefore as string, timezoneOffset)) continue;
       const created = formatYMDUtc(new Date(h.createdAt.getTime() + timezoneOffset * 60000));
       if (night.date < created) continue;
+      const first = await prisma.habitLog.findFirst({
+        where: { habitId: h.id, completed: true },
+        orderBy: { date: 'asc' },
+        select: { date: true },
+      });
+      const due = isHabitDueOnDate({
+        frequencyType: h.frequencyType as FrequencyType,
+        frequencyDays: h.frequencyDays,
+        weekdays: h.weekdays,
+        referenceDate: first?.date ?? created,
+        dateStr: night.date,
+      });
+      if (!due) continue;
+      try {
+        await prisma.sleepAutoMark.create({ data: { habitId: h.id, date: night.date } });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue;
+        throw err;
+      }
       const res = await markHabit(h.id, h.timesPerDay, timezoneOffset, night.date, 'add');
       if (!res.changed) continue;
       marks.push({
@@ -126,6 +144,7 @@ export const applySleep = async (
         date: night.date,
         asleepAt: night.asleepAt,
         reward: res.reward ?? 0,
+        completed: res.completed,
       });
     }
   }

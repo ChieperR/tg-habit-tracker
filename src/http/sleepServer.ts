@@ -19,6 +19,12 @@ import { escapeMarkdown } from '../utils/telegram.js';
 const MAX_BODY = 256 * 1024;
 const MAX_SESSIONS = 200;
 
+class HttpError extends Error {
+  constructor(readonly code: number) {
+    super(`HTTP ${code}`);
+  }
+}
+
 const readBody = (req: IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
     let size = 0;
@@ -26,8 +32,8 @@ const readBody = (req: IncomingMessage): Promise<string> =>
     req.on('data', (c: Buffer) => {
       size += c.length;
       if (size > MAX_BODY) {
-        reject(new Error('too large'));
-        req.destroy();
+        req.pause();
+        reject(new HttpError(413));
         return;
       }
       chunks.push(c);
@@ -36,19 +42,25 @@ const readBody = (req: IncomingMessage): Promise<string> =>
     req.on('error', reject);
   });
 
+/** Время только с явным поясом: без него Date читает строку в поясе сервера */
+const ISO_WITH_ZONE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/i;
+const parseInstant = (v: unknown): Date => (typeof v === 'string' && ISO_WITH_ZONE.test(v) ? new Date(v) : new Date(NaN));
+
 /**
  * Pure: сессии из тела запроса; кривые пропускаются.
  * @param raw - Поле `sessions`
+ * @throws HttpError 413, если сессий больше лимита
  */
 export const parseSessions = (raw: unknown): SleepSessionInput[] => {
   if (!Array.isArray(raw)) return [];
+  if (raw.length > MAX_SESSIONS) throw new HttpError(413);
   const out: SleepSessionInput[] = [];
-  for (const item of raw.slice(0, MAX_SESSIONS)) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const o = item as Record<string, unknown>;
-    const start = new Date(String(o.start));
-    const end = new Date(String(o.end));
-    const asleep = o.asleep ? new Date(String(o.asleep)) : start;
+    const start = parseInstant(o.start);
+    const end = parseInstant(o.end);
+    const asleep = o.asleep ? parseInstant(o.asleep) : start;
     if ([start, end, asleep].some((d) => isNaN(d.getTime()))) continue;
     out.push({ start, end, asleep: asleep < start || asleep > end ? start : asleep });
   }
@@ -65,7 +77,7 @@ const notify = async (api: Api, user: { id: number; telegramId: bigint }, marks:
   const lines: string[] = [];
   let earned = 0;
   for (const m of marks) {
-    lines.push(`🌙 Уснул в ${hhmm(m.asleepAt, offset)} – *${m.emoji} ${escapeMarkdown(m.name)}* выполнено`);
+    lines.push(`🌙 Уснул в ${hhmm(m.asleepAt, offset)} – ${m.emoji} ${escapeMarkdown(m.name)}: ${m.completed ? 'выполнено' : 'отмечено'}`);
     earned += m.reward;
   }
   if (earned > 0) {
@@ -98,7 +110,13 @@ export const startSleepServer = (api: Api, port: number): Server => {
       return;
     }
     try {
-      const body = JSON.parse(await readBody(req)) as Record<string, unknown>;
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(await readBody(req)) as Record<string, unknown>;
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(400);
+      }
       const token = typeof body.token === 'string' ? body.token : '';
       const user = token ? await findUserBySleepToken(token) : null;
       if (!user) {
@@ -108,17 +126,22 @@ export const startSleepServer = (api: Api, port: number): Server => {
       const offset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
       const sessions = parseSessions(body.sessions);
       const marks = await applySleep(user.id, sessions, offset);
-      send(200, { ok: true, sessions: sessions.length, marked: marks.length });
-      if (marks.length === 0) return;
-      const full = await prisma.user.findUnique({ where: { id: user.id }, select: { freezeEnabled: true } });
-      const today = getTodayDate(offset);
-      for (const m of marks) {
-        await processStreakSideEffects(api, user.id, user.telegramId, m.habitId, m.date, today, full?.freezeEnabled ?? true, true);
+      if (marks.length > 0) {
+        const full = await prisma.user.findUnique({ where: { id: user.id }, select: { freezeEnabled: true } });
+        const today = getTodayDate(offset);
+        for (const m of marks) {
+          await processStreakSideEffects(api, user.id, user.telegramId, m.habitId, m.date, today, full?.freezeEnabled ?? true, m.completed);
+        }
+        await notify(api, user, marks, offset).catch((err) => console.error('[sleep] notify failed:', err));
       }
-      await notify(api, user, marks, offset).catch((err) => console.error('[sleep] notify failed:', err));
+      send(200, { ok: true, sessions: sessions.length, marked: marks.length });
     } catch (err) {
-      console.error('[sleep] request failed:', err);
-      if (!res.headersSent) send(400, { ok: false });
+      const code = err instanceof HttpError ? err.code : 500;
+      if (code === 500) console.error('[sleep] request failed:', err);
+      if (!res.headersSent) {
+        res.setHeader('Connection', 'close');
+        send(code, { ok: false });
+      }
     }
   });
   server.listen(port, '127.0.0.1', () => console.log(`🌙 Приём сна: 127.0.0.1:${port}`));

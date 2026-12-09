@@ -22,6 +22,10 @@ export const handlePiggyCommand = async (ctx: BotContext): Promise<void> => {
 export const handleWatchCommand = async (ctx: BotContext): Promise<void> => {
   const telegramId = ctx.from?.id;
   if (!telegramId) return;
+  if (ctx.chat?.type !== 'private') {
+    await ctx.reply('⌚ Токен выдаю только в личке с ботом.');
+    return;
+  }
   const user = await findOrCreateUser(telegramId);
   const token = await issueSleepToken(user.id);
   await ctx.reply(
