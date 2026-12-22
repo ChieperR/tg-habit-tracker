@@ -61,7 +61,6 @@ vi.mock('../../../db/index.js', () => ({
   },
 }));
 vi.mock('../../../services/streak/freezeService.js', () => ({
-  refundFreeze: async () => null,
   tryEarnFreezes: async () => {
     if (state.slowEarn) {
       await new Promise((r) => setTimeout(r, 20));

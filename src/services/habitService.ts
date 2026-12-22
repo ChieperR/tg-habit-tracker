@@ -9,6 +9,7 @@ import {
   getCurrentMinutesInTimezone,
   DEFAULT_TIMEZONE_OFFSET,
 } from '../utils/date.js';
+import { refundFreeze } from './streak/freezeService.js';
 import { MAX_HABIT_REMINDERS, initialLastSentDate, nowInTimezone, sortTimes } from './reminder/habitReminderSlots.js';
 
 /**
@@ -142,6 +143,8 @@ export type MarkResult = {
 /** Одно нажатие на отметку. */
 export type MarkInput = {
   habitId: number;
+  /** Владелец привычки */
+  userId: number;
   /** Сколько раз в день сейчас у привычки */
   timesPerDay: number;
   /** За какой день (YYYY-MM-DD) */
@@ -183,11 +186,13 @@ export const nextMarkCount = (current: number, target: number, mode: MarkMode): 
  * фиксируется в логе при первой отметке дня (`target` = timesPerDay привычки),
  * поэтому смена числа раз не переписывает прошлые дни.
  *
+ * Если день был закрыт заморозкой, она возвращается вместе с отметкой.
+ *
  * Повторная доставка того же нажатия ничего не меняет: вид нажатия `cycle`
  * иначе снял бы только что поставленную отметку.
  */
 export const markHabit = async (input: MarkInput): Promise<MarkResult> => {
-  const { habitId, timesPerDay, date, mode = 'cycle', updateId } = input;
+  const { habitId, userId, timesPerDay, date, mode = 'cycle', updateId } = input;
   // Чтение и запись в одной транзакции: два быстрых нажатия не теряют отметку.
   return prisma.$transaction(async (tx): Promise<MarkResult> => {
     const existing = await tx.habitLog.findUnique({
@@ -207,6 +212,7 @@ export const markHabit = async (input: MarkInput): Promise<MarkResult> => {
       create: { habitId, date, count, target, completed },
       update: { count, completed, markedAt: new Date() },
     });
+    if (count > 0) await refundFreeze(tx, userId, date);
     return { count, target, completed, wasCompleted, previousCount: current, changed: true, repeated: false };
   });
 };

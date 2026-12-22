@@ -14,7 +14,7 @@ import { escapeMarkdown } from '../../../utils/telegram.js';
 import { prisma } from '../../../db/index.js';
 import { formatYMDUtc, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
 import { detectAndSendMilestones } from '../../../services/streak/milestoneDelivery.js';
-import { tryEarnFreezes, refundFreeze } from '../../../services/streak/freezeService.js';
+import { tryEarnFreezes } from '../../../services/streak/freezeService.js';
 import { buildEveningReminder } from '../../../services/reminder/textBuilder.js';
 import {
   calculateOverallStreak,
@@ -79,6 +79,7 @@ export const handleHabitToggle = async (
     source === 'habit_reminder' ? 'add' : source === 'habit_reminder_undo' ? 'remove' : 'cycle';
   const mark = await markHabit({
     habitId,
+    userId: user.id,
     timesPerDay: habit.timesPerDay,
     date: targetDate,
     mode,
@@ -107,9 +108,8 @@ export const handleHabitToggle = async (
     void trackEvent(user.id, 'checkin', { habitId, source: source ?? 'habit_list' });
   }
 
-  await safeAnswerCallback(ctx, statusText);
-
-  // Streak-machinery: milestone delivery + freeze refund + freeze earn.
+  // Streak-machinery: milestone delivery + freeze earn. Запускается до ответа
+  // на нажатие: отметка уже записана, сбой ответа не должен отменить начисления.
   const streakSideEffects =
     becameMarked || becameCompleted || resumed
       ? processStreakSideEffects(
@@ -123,6 +123,8 @@ export const handleHabitToggle = async (
           mark.completed && (becameCompleted || resumed)
         )
       : undefined;
+
+  await safeAnswerCallback(ctx, statusText).catch((err) => logError('Ответ на нажатие не отправлен:', err));
 
   if (fromHabitReminder) {
     const safeName = escapeMarkdown(habit.name);
@@ -222,14 +224,11 @@ export const handleHabitToggle = async (
 
 /**
  * Side-effects после успешной отметки привычки:
- * - refund freeze если backdated день был frozen
  * - milestone-поздравления (per-habit + overall streak)
  * - earn freeze если overall streak достиг очередного 5-day чекпоинта
  *
- * Порядок важен: refund сначала меняет state (freezeCount++, FreezeUsage
- * удаляется), затем пересчёт стрика читает уже обновлённое состояние. Если
- * вызывать в обратном порядке — earn/milestone могли бы триггериться на
- * "старом" свежем стрике и пропустить retroactive milestone от backdated.
+ * Заморозку за отмеченный день к этому моменту уже вернул markHabit, поэтому
+ * стрик считается по обновлённому состоянию.
  *
  * Fire-and-forget из основного callback'а — ошибки логируются, не блокируют UX.
  */
@@ -244,13 +243,6 @@ const processStreakSideEffects = async (
   dayCompleted: boolean
 ): Promise<void> => {
   try {
-    // Refund freeze, если отметка не на сегодня и этот день был покрыт
-    // freeze'ом. refundFreeze идемпотентен — no-op если FreezeUsage не было
-    // (так что для будущих дат это безопасно).
-    if (targetDate !== todayDate) {
-      await refundFreeze(userId, targetDate);
-    }
-
     // Earn-freeze считаем на todayDate (не targetDate) намеренно: freeze
     // выдаётся за «сегодняшний» стрик, чтобы backdated отметка не выдала
     // freeze за давний пройденный milestone. Milestone-уведомление наоборот

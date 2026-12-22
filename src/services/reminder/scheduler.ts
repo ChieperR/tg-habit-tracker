@@ -18,8 +18,7 @@ import { handleDeliveryError, isNetworkError } from './delivery.js';
 import { buildPerHabitReminder } from './textBuilder.js';
 import { nowInTimezone, pickPendingSlots } from './habitReminderSlots.js';
 import { formatDayProgress } from '../../utils/format.js';
-import { shouldAutoApplyFreeze, type StreakHabit, type StreakHabitLog, type StreakFreezeUsage } from '../streak/calculator.js';
-import { autoSpendFreeze } from '../streak/freezeService.js';
+import { settleMissedYesterday } from '../streak/freezeService.js';
 import { hideSecrets, logError } from '../../utils/log.js';
 
 /**
@@ -165,21 +164,11 @@ export const checkAndSendHabitReminders = async (
 };
 
 /**
- * Утренняя проверка freeze: для всех юзеров с активными привычками,
- * у которых вчера были due-привычки и ни одна не выполнена и день не покрыт
- * freeze, и в инвентаре есть freeze — автоматически списываем freeze.
- *
- * Идемпотентна: благодаря unique constraint `[userId, date]` на FreezeUsage,
- * повторный вызов на тот же день ничего не делает.
- *
- * Вызывается из cron раз в день, в утреннее окно (например 04:00..05:00).
+ * Проверка вчерашних пропусков у всех юзеров с привычками: тратит заморозку
+ * или сбрасывает earn-checkpoint (см. settleMissedYesterday). Повторный вызов
+ * за тот же день ничего не меняет. Вызывается из cron раз в час.
  */
 export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
-  // Один запрос на всех юзеров с активными привычками — habits/logs/freezes
-  // выбираются через include, группируются в памяти. Здесь же сбрасываем
-  // lastFreezeEarnStreakDay для юзеров, у которых стрик сломался (даже без
-  // freeze в инвентаре) — иначе после восстановления через backdating новый
-  // цикл из 5 дней не даст freeze (см. ревью пункт A).
   // Плюс юзеры, удалившие привычку за последние дни: вчера она ещё была в
   // списке, и пропуск по ней покрывается заморозкой как обычный.
   const recentDeletionFrom = getPrevDate(getPrevDate(getTodayDate(0)));
@@ -189,72 +178,14 @@ export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
         some: { OR: [{ isActive: true }, { deletedDate: { gte: recentDeletionFrom } }] },
       },
     },
-    select: {
-      id: true,
-      timezoneOffset: true,
-      freezeEnabled: true,
-      freezeCount: true,
-      lastFreezeEarnStreakDay: true,
-      habits: {
-        select: {
-          id: true,
-          frequencyType: true,
-          frequencyDays: true,
-          weekdays: true,
-          createdAt: true,
-          isActive: true,
-          deletedDate: true,
-          logs: {
-            select: { habitId: true, date: true, completed: true, count: true, target: true },
-          },
-        },
-      },
-      freezeUsages: {
-        select: { date: true },
-      },
-    },
+    select: { id: true, timezoneOffset: true },
   });
 
   for (const user of users) {
-    const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
-    const todayDate = getTodayDate(timezoneOffset);
-
-    const streakHabits: StreakHabit[] = user.habits.map((h) => ({
-      id: h.id,
-      frequencyType: h.frequencyType,
-      frequencyDays: h.frequencyDays,
-      weekdays: h.weekdays,
-      createdAt: h.createdAt,
-      isActive: h.isActive,
-      deletedDate: h.deletedDate,
-    }));
-    const streakLogs: StreakHabitLog[] = user.habits.flatMap((h) => h.logs);
-    const streakFreezes: StreakFreezeUsage[] = user.freezeUsages;
-
-    const willMiss = shouldAutoApplyFreeze(streakHabits, streakLogs, streakFreezes, todayDate);
-
-    if (willMiss) {
-      // Заморозка тратится только если юзер её не выключил. При выключенной
-      // заморозке пропуск честно обрывает стрик (заморозки копятся в фоне через
-      // earn, но не спендятся), поэтому падаем в ветку сброса checkpoint.
-      if (user.freezeEnabled && user.freezeCount > 0) {
-        const yesterdayStr = getPrevDate(todayDate);
-        await autoSpendFreeze(user.id, yesterdayStr).catch((err) => {
-          logError(`[freeze-cron] Ошибка списания freeze для юзера ${user.id}:`, err);
-        });
-      } else if (user.lastFreezeEarnStreakDay > 0) {
-        // Стрик сломан без покрытия freeze'ом — сбрасываем earn-checkpoint,
-        // чтобы юзер при возвращении мог снова заработать freeze.
-        await prisma.user
-          .update({
-            where: { id: user.id },
-            data: { lastFreezeEarnStreakDay: 0 },
-          })
-          .catch((err) => {
-            logError(`[freeze-cron] Ошибка сброса checkpoint для юзера ${user.id}:`, err);
-          });
-      }
-    }
+    const todayDate = getTodayDate(user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
+    await settleMissedYesterday(user.id, todayDate).catch((err) => {
+      logError(`[freeze-cron] Ошибка проверки пропуска для юзера ${user.id}:`, err);
+    });
   }
 };
 

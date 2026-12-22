@@ -7,7 +7,8 @@ import { prisma } from './db/index.js';
 import { createFakeBot, FAKE_TOKEN } from './testing/fakeBot.js';
 import { autoApplyFreezesForMissedDays } from './services/reminder/scheduler.js';
 import { getWeeklyData } from './services/weeklyService.js';
-import { getUserHabitsWithDateStatus, getUserHabitsWithTodayStatus } from './services/habitService.js';
+import { getUserHabitsWithDateStatus, getUserHabitsWithTodayStatus, markHabit } from './services/habitService.js';
+import { settleMissedYesterday } from './services/streak/freezeService.js';
 
 const TG = 700;
 const MSK = 180;
@@ -75,6 +76,70 @@ describe('повторная доставка нажатия после пере
     await press(500, `h:tog:${habit.id}:er`);
     await press(501, `h:tog:${habit.id}:er`);
     expect(await completed(habit.id)).toEqual([]);
+  });
+});
+
+describe('заморозка за день, который уже отмечен', () => {
+  it('отметка 31 декабря пришла, пока планировщик обходил других юзеров', async () => {
+    setNow('2027-01-01T00:05');
+    const user = await addUser({ freezeCount: 1 });
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    const findMany = prisma.user.findMany.bind(prisma.user);
+    vi.spyOn(prisma.user, 'findMany').mockImplementationOnce((async (args: Parameters<typeof findMany>[0]) => {
+      const stale = await findMany(args);
+      await mark(habit.id, '2026-12-31');
+      return stale;
+    }) as never);
+    await autoApplyFreezesForMissedDays();
+    expect(await frozen(user.id)).toEqual([]);
+    expect(await freezeCount(user.id)).toBe(1);
+  });
+
+  it('заморозки выключили, пока шёл обход', async () => {
+    setNow('2027-01-01T00:05');
+    const user = await addUser({ freezeCount: 1 });
+    await addHabit(user.id, '2026-12-01T12:00');
+    const findMany = prisma.user.findMany.bind(prisma.user);
+    vi.spyOn(prisma.user, 'findMany').mockImplementationOnce((async (args: Parameters<typeof findMany>[0]) => {
+      const stale = await findMany(args);
+      await prisma.user.update({ where: { id: user.id }, data: { freezeEnabled: false } });
+      return stale;
+    }) as never);
+    await autoApplyFreezesForMissedDays();
+    expect(await freezeCount(user.id)).toBe(1);
+  });
+
+  it('отметка и списание одновременно: день отмечен, заморозка цела', async () => {
+    const user = await addUser({ freezeCount: 1 });
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    for (let i = 0; i < 10; i++) {
+      await prisma.habitLog.deleteMany();
+      await prisma.freezeUsage.deleteMany();
+      await prisma.user.update({ where: { id: user.id }, data: { freezeCount: 1 } });
+      const cron = (): Promise<unknown> => settleMissedYesterday(user.id, '2027-01-01');
+      const tap = (): Promise<unknown> =>
+        markHabit({ habitId: habit.id, userId: user.id, timesPerDay: 1, date: '2026-12-31', updateId: 600 + i });
+      await Promise.all(i % 2 ? [cron(), tap()] : [tap(), cron()]);
+      expect(await completed(habit.id)).toEqual(['2026-12-31']);
+      expect(await frozen(user.id)).toEqual([]);
+      expect(await freezeCount(user.id)).toBe(1);
+    }
+  }, 20_000);
+
+  it('ответ на нажатие не дошёл — заморозка за 31 декабря всё равно возвращается', async () => {
+    setNow('2027-01-01T10:00');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const user = await addUser({ freezeCount: 0 });
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    await prisma.freezeUsage.create({ data: { userId: user.id, date: '2026-12-31' } });
+    const { press, calls } = createFakeBot(TG, (c) => {
+      if (c.method === 'answerCallbackQuery') throw new Error('socket hang up');
+    });
+    await press(500, `h:tog:${habit.id}:2026-12-31`).catch(() => undefined);
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+    expect(await frozen(user.id)).toEqual([]);
+    expect(await freezeCount(user.id)).toBe(1);
+    expect(text(calls, 'editMessageText').length).toBe(1);
   });
 });
 

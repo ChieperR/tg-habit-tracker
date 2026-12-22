@@ -13,7 +13,10 @@
  * @module services/streak/freezeService
  */
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../db/index.js';
+import { getPrevDate } from '../../utils/date.js';
+import { shouldAutoApplyFreeze } from './calculator.js';
 
 /** Максимум заморозок в инвентаре. */
 export const FREEZE_CAP = 2;
@@ -73,7 +76,7 @@ export const tryEarnFreezes = async (
     // Раньше тут был reset, но он триггерился при ЛЮБОМ пересчёте overall streak
     // (например при удалении привычки, при unmark backdated отметки), что приводило
     // к выдаче freeze дважды за один и тот же milestone. Реальный сброс checkpoint
-    // делается только в `autoApplyFreezesForMissedDays` cron'е, когда юзер реально
+    // делается только в `settleMissedYesterday`, когда юзер реально
     // пропустил день без покрытия freeze.
     const effectiveCheckpoint = user.lastFreezeEarnStreakDay;
 
@@ -108,75 +111,63 @@ export const tryEarnFreezes = async (
 };
 
 /**
- * Auto-spend freeze для покрытия пропущенного дня. Создаёт FreezeUsage запись и
- * декрементирует freezeCount. Идемпотентно: если на эту дату уже есть FreezeUsage
- * для юзера — ничего не делает.
+ * Закрывает вчерашний пропуск юзера: тратит заморозку, а если её нет или она
+ * выключена — сбрасывает earn-checkpoint, чтобы после обрыва стрика заморозку
+ * можно было заработать снова.
  *
- * @returns Объект с newCount (freeze в инвентаре после списания) или null если
- * списание не произошло (нет freeze или дата уже покрыта).
+ * Отметки, запас и настройка читаются в той же транзакции: юзер мог отметить
+ * вчерашний день или выключить заморозки, пока шёл обход остальных.
+ *
+ * @param userId ID юзера в БД
+ * @param todayDate Сегодня у юзера (YYYY-MM-DD)
  */
-export const autoSpendFreeze = async (
-  userId: number,
-  date: string
-): Promise<{ newCount: number } | null> => {
-  // Read-modify-write в одной транзакции (avoid race с параллельным cron'ом).
-  return prisma.$transaction(async (tx) => {
-    const existing = await tx.freezeUsage.findUnique({
-      where: { userId_date: { userId, date } },
-    });
-    if (existing) return null;
-
+export const settleMissedYesterday = async (userId: number, todayDate: string): Promise<void> => {
+  await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({
       where: { id: userId },
-      select: { freezeCount: true },
+      select: {
+        freezeEnabled: true,
+        freezeCount: true,
+        lastFreezeEarnStreakDay: true,
+        habits: {
+          select: {
+            id: true,
+            frequencyType: true,
+            frequencyDays: true,
+            weekdays: true,
+            createdAt: true,
+            isActive: true,
+            deletedDate: true,
+            logs: { select: { habitId: true, date: true, completed: true, count: true } },
+          },
+        },
+        freezeUsages: { select: { date: true } },
+      },
     });
-    if (!user || user.freezeCount <= 0) return null;
+    if (!user) return;
+    const logs = user.habits.flatMap((h) => h.logs);
+    if (!shouldAutoApplyFreeze(user.habits, logs, user.freezeUsages, todayDate)) return;
 
-    const newCount = user.freezeCount - 1;
-    await tx.user.update({
-      where: { id: userId },
-      data: { freezeCount: newCount },
-    });
-    await tx.freezeUsage.create({
-      data: { userId, date, reason: 'auto_miss' },
-    });
-    return { newCount };
+    if (user.freezeEnabled && user.freezeCount > 0) {
+      await tx.user.update({ where: { id: userId }, data: { freezeCount: user.freezeCount - 1 } });
+      await tx.freezeUsage.create({ data: { userId, date: getPrevDate(todayDate), reason: 'auto_miss' } });
+    } else if (user.lastFreezeEarnStreakDay > 0) {
+      await tx.user.update({ where: { id: userId }, data: { lastFreezeEarnStreakDay: 0 } });
+    }
   });
 };
 
 /**
- * Возвращает freeze в инвентарь при backdating ранее замороженного дня.
- * Удаляет FreezeUsage запись и инкрементит freezeCount (с cap'ом).
- *
- * @returns true если refund произошёл (был frozen day и удалён), иначе false.
+ * Возвращает заморозку, если день был ею закрыт: удаляет FreezeUsage и
+ * пополняет запас (не выше FREEZE_CAP). Вызывается в транзакции отметки.
  */
-export const refundFreeze = async (userId: number, date: string): Promise<boolean> => {
-  return prisma.$transaction(async (tx) => {
-    const existing = await tx.freezeUsage.findUnique({
-      where: { userId_date: { userId, date } },
-    });
-    if (!existing) return false;
-
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: { freezeCount: true },
-    });
-    if (!user) return false;
-
-    // Cap при refund'е: если уже на cap'е — freeze не возвращается (теряется,
-    // но FreezeUsage всё равно удаляется, чтоб день стал ✅).
-    // На практике редкий кейс: cap=2, юзер сделал backdating дня, но недавно
-    // успел заработать новые freeze'ы. Так задизайнено — cap есть cap.
-    const newCount = Math.min(user.freezeCount + 1, FREEZE_CAP);
-
-    await tx.freezeUsage.delete({
-      where: { userId_date: { userId, date } },
-    });
-    await tx.user.update({
-      where: { id: userId },
-      data: { freezeCount: newCount },
-    });
-    return true;
+export const refundFreeze = async (tx: Prisma.TransactionClient, userId: number, date: string): Promise<void> => {
+  const { count } = await tx.freezeUsage.deleteMany({ where: { userId, date } });
+  if (count === 0) return;
+  // На cap'е заморозка не возвращается, но день всё равно становится обычным.
+  await tx.user.updateMany({
+    where: { id: userId, freezeCount: { lt: FREEZE_CAP } },
+    data: { freezeCount: { increment: 1 } },
   });
 };
 
