@@ -191,6 +191,8 @@ const user = await conversation.external(() => findOrCreateUser(telegramId));
 4. Sends one message (even if several times came at once, e.g. after downtime) with a ✅ toggle button
 5. Marks all picked times `lastSentDate = today`
 
+**Сбой отправки** (`services/reminder/delivery.ts`): временный (сеть, 429, 5xx) — напоминание не помечается отправленным и повторяется с паузами до конца суток юзера, `retry_after` соблюдается всегда; окончательный (блок, 400) — помечается.
+
 ---
 
 ## Coding Conventions

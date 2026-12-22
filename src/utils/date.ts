@@ -89,6 +89,13 @@ export const getCreatedDate = (habit: { createdAt: Date; createdDate: string | n
   habit.createdDate ?? getLocalDate(habit.createdAt, DEFAULT_TIMEZONE_OFFSET);
 
 /**
+ * Настоящая ли это дата календаря в виде YYYY-MM-DD (2026-12-32 и 2027-02-30 — нет)
+ * @param value - Строка из кнопки
+ */
+export const isCalendarDate = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && formatYMDUtc(new Date(`${value}T00:00:00Z`)) === value;
+
+/**
  * Получает дату N дней назад в часовом поясе пользователя
  * @param days - Количество дней назад
  * @param timezoneOffset - Смещение часового пояса

@@ -7,7 +7,6 @@ import {
   parseTime,
   getTodayDate,
   isHabitDueToday,
-  getCurrentMinutesInTimezone,
   DEFAULT_TIMEZONE_OFFSET,
   getPrevDate,
 } from '../../utils/date.js';
@@ -35,14 +34,14 @@ export const checkAndSendReminders = async (
 
   for (const user of users) {
     const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
-    const todayDate = getTodayDate(timezoneOffset);
+    const { today: todayDate, minutes: currentTimeInMinutes } = nowInTimezone(timezoneOffset);
 
     // Проверяем, отправляли ли уже сегодня
     const lastReminderDate = type === 'morning'
       ? user.lastMorningReminderDate
       : user.lastEveningReminderDate;
 
-    if (lastReminderDate === todayDate || !canSendNow(reminderKey(type, user.id))) {
+    if (lastReminderDate === todayDate || !canSendNow(reminderKey(type, user.id), todayDate, currentTimeInMinutes)) {
       continue;
     }
 
@@ -50,7 +49,6 @@ export const checkAndSendReminders = async (
       type === 'morning' ? user.morningTime : user.eveningTime
     );
 
-    const currentTimeInMinutes = getCurrentMinutesInTimezone(timezoneOffset);
     const targetTimeInMinutes = targetHours * 60 + targetMinutes;
 
     if (currentTimeInMinutes >= targetTimeInMinutes) {
@@ -90,15 +88,15 @@ export const checkAndSendHabitReminders = async (
   const habits = await getHabitsWithReminders();
 
   for (const habit of habits) {
-    const key = reminderKey('habit', habit.id);
-    if (!canSendNow(key)) continue;
     const timezoneOffset = habit.user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
     const { today: todayDate, minutes: nowMinutes } = nowInTimezone(timezoneOffset);
+    const key = reminderKey('habit', habit.id);
+    if (!canSendNow(key, todayDate, nowMinutes)) continue;
     const pending = pickPendingSlots(habit.reminders, nowMinutes, todayDate);
     if (pending.length === 0) continue;
 
     const lastCompletedLog = await prisma.habitLog.findFirst({
-      where: { habitId: habit.id, completed: true },
+      where: { habitId: habit.id, completed: true, date: { lt: todayDate } },
       orderBy: { date: 'desc' },
     });
 
@@ -149,7 +147,7 @@ export const checkAndSendHabitReminders = async (
       void trackEvent(habit.userId, 'reminder_sent', { type: 'habit', habitId: habit.id, time: slotTime });
     } catch (error) {
       if (isTemporaryError(error)) {
-        postponeDelivery(key, error);
+        postponeDelivery(key, todayDate, error);
         continue;
       }
       settleDelivery(key);
@@ -183,12 +181,11 @@ export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
         some: { OR: [{ isActive: true }, { deletedDate: { gte: recentDeletionFrom } }] },
       },
     },
-    select: { id: true, timezoneOffset: true },
+    select: { id: true },
   });
 
   for (const user of users) {
-    const todayDate = getTodayDate(user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
-    await settleMissedYesterday(user.id, todayDate).catch((err) => {
+    await settleMissedYesterday(user.id).catch((err) => {
       logError(`[freeze-cron] Ошибка проверки пропуска для юзера ${user.id}:`, err);
     });
   }

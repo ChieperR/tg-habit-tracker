@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import { prisma } from './db/index.js';
 import { createFakeBot, FAKE_TOKEN } from './testing/fakeBot.js';
-import { autoApplyFreezesForMissedDays } from './services/reminder/scheduler.js';
+import { autoApplyFreezesForMissedDays, checkAndSendHabitReminders } from './services/reminder/scheduler.js';
 import { getWeeklyData } from './services/weeklyService.js';
 import { createHabit, getUserHabitsWithDateStatus, getUserHabitsWithTodayStatus, markHabit } from './services/habitService.js';
 import { settleMissedYesterday } from './services/streak/freezeService.js';
@@ -109,14 +109,31 @@ describe('заморозка за день, который уже отмечен
     expect(await freezeCount(user.id)).toBe(1);
   });
 
+  it('сменили пояс, пока шёл обход: 31 декабря ещё не кончилось, заморозка цела', async () => {
+    setNow('2027-01-01T00:05');
+    const user = await addUser({ freezeCount: 1 });
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    await mark(habit.id, '2026-12-30');
+    const findMany = prisma.user.findMany.bind(prisma.user);
+    vi.spyOn(prisma.user, 'findMany').mockImplementationOnce((async (args: Parameters<typeof findMany>[0]) => {
+      const stale = await findMany(args);
+      await prisma.user.update({ where: { id: user.id }, data: { timezoneOffset: 0 } });
+      return stale;
+    }) as never);
+    await autoApplyFreezesForMissedDays();
+    expect(await frozen(user.id)).toEqual([]);
+    expect(await freezeCount(user.id)).toBe(1);
+  });
+
   it('отметка и списание одновременно: день отмечен, заморозка цела', async () => {
+    setNow('2027-01-01T00:05');
     const user = await addUser({ freezeCount: 1 });
     const habit = await addHabit(user.id, '2026-12-01T12:00');
     for (let i = 0; i < 10; i++) {
       await prisma.habitLog.deleteMany();
       await prisma.freezeUsage.deleteMany();
       await prisma.user.update({ where: { id: user.id }, data: { freezeCount: 1 } });
-      const cron = (): Promise<unknown> => settleMissedYesterday(user.id, '2027-01-01');
+      const cron = (): Promise<unknown> => settleMissedYesterday(user.id);
       const tap = (): Promise<unknown> =>
         markHabit({ habitId: habit.id, userId: user.id, timesPerDay: 1, date: '2026-12-31', updateId: 600 + i });
       await Promise.all(i % 2 ? [cron(), tap()] : [tap(), cron()]);
@@ -197,6 +214,20 @@ describe('раз в три дня: выполнено 25-го, пропущен�
   });
 });
 
+describe('персональное напоминание после смены пояса', () => {
+  it('выполнение, записанное за 1 января, не отменяет напоминание 31 декабря', async () => {
+    setNow('2027-01-01T01:00');
+    const user = await addUser();
+    const habit = await addHabit(user.id, '2026-12-25T12:00', { frequencyType: 'interval', frequencyDays: 3 });
+    await mark(habit.id, '2026-12-28', '2027-01-01');
+    await prisma.habitReminder.create({ data: { habitId: habit.id, time: '20:00' } });
+    await prisma.user.update({ where: { id: user.id }, data: { timezoneOffset: 0 } });
+    const { bot, calls } = createFakeBot(TG);
+    await checkAndSendHabitReminders(bot);
+    expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1);
+  });
+});
+
 describe('список за 31 декабря, кнопку нажали после полуночи', () => {
   const buttons = (call: { payload: Record<string, unknown> }): string[] =>
     (call.payload.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard
@@ -224,16 +255,48 @@ describe('список за 31 декабря, кнопку нажали пос�
 
   it('старая кнопка без даты ничего не отмечает, а показывает сегодняшний список', async () => {
     const { habit, press, calls } = await setup();
+    const shownAt = Math.floor(Date.now() / 1000);
     setNow('2027-01-01T00:10');
-    await press(500, `h:tog:${habit.id}`, { text: '📝 Мои привычки — Сегодня, 31 дек' });
+    await press(500, `h:tog:${habit.id}`, { date: shownAt - 86_400, edit_date: shownAt });
     expect(await completed(habit.id)).toEqual([]);
     expect(text(calls, 'editMessageText').at(-1)).toContain('Сегодня, 1 янв');
   });
 
   it('старая кнопка без даты под сегодняшним списком работает как раньше', async () => {
     const { habit, press } = await setup();
-    await press(500, `h:tog:${habit.id}`, { text: '📝 Мои привычки — Сегодня, 31 дек' });
+    const shownAt = Math.floor(Date.now() / 1000);
+    await press(500, `h:tog:${habit.id}`, { date: shownAt - 5 * 86_400, edit_date: shownAt });
     expect(await completed(habit.id)).toEqual(['2026-12-31']);
+  });
+
+  it('старая кнопка без даты под прошлогодним списком того же числа ничего не отмечает', async () => {
+    const { habit, press } = await setup();
+    const yearAgo = Math.floor(msk('2025-12-31T20:00').getTime() / 1000);
+    await press(500, `h:tog:${habit.id}`, { date: yearAgo, text: '📝 Мои привычки — Сегодня, 31 дек' });
+    expect(await completed(habit.id)).toEqual([]);
+  });
+
+  it('несуществующее число не записывается', async () => {
+    const { habit, press } = await setup();
+    setNow('2027-01-01T00:10');
+    await press(500, `h:tog:${habit.id}:2026-12-32`);
+    expect(await prisma.habitLog.count()).toBe(0);
+  });
+
+  it('вечерний чеклист: полночь наступила, пока записывалась отметка, — остаётся чеклист за 31 декабря', async () => {
+    const { user, habit, press, calls } = await setup();
+    await prisma.habit.update({ where: { id: habit.id }, data: { frequencyType: 'weekdays', weekdays: '4' } });
+    const findMany = prisma.freezeUsage.findMany.bind(prisma.freezeUsage);
+    vi.spyOn(prisma.freezeUsage, 'findMany').mockImplementationOnce((async (args: Parameters<typeof findMany>[0]) => {
+      setNow('2027-01-01T00:00');
+      return findMany(args);
+    }) as never);
+    const sentAt = Math.floor(msk('2026-12-31T21:00').getTime() / 1000);
+    await press(500, `h:tog:${habit.id}:er`, { date: sentAt });
+    expect(user.id).toBe(habit.userId);
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+    expect(text(calls, 'editMessageText').at(-1)).toContain('Чеклист за 31.12');
+    expect(text(calls, 'editMessageText').at(-1)).toContain('✅ 🏃 Бег');
   });
 
   it('кнопка под «Привычка добавлена» отмечает день, когда привычку добавили', async () => {

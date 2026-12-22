@@ -15,7 +15,7 @@
 
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../db/index.js';
-import { getPrevDate } from '../../utils/date.js';
+import { DEFAULT_TIMEZONE_OFFSET, getPrevDate, getTodayDate } from '../../utils/date.js';
 import { shouldAutoApplyFreeze } from './calculator.js';
 
 /** Максимум заморозок в инвентаре. */
@@ -115,17 +115,17 @@ export const tryEarnFreezes = async (
  * выключена — сбрасывает earn-checkpoint, чтобы после обрыва стрика заморозку
  * можно было заработать снова.
  *
- * Отметки, запас и настройка читаются в той же транзакции: юзер мог отметить
- * вчерашний день или выключить заморозки, пока шёл обход остальных.
+ * Отметки, запас и настройки читаются в той же транзакции: юзер мог отметить
+ * вчерашний день, выключить заморозки или сменить пояс, пока шёл обход остальных.
  *
  * @param userId ID юзера в БД
- * @param todayDate Сегодня у юзера (YYYY-MM-DD)
  */
-export const settleMissedYesterday = async (userId: number, todayDate: string): Promise<void> => {
+export const settleMissedYesterday = async (userId: number): Promise<void> => {
   await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
+        timezoneOffset: true,
         freezeEnabled: true,
         freezeCount: true,
         lastFreezeEarnStreakDay: true,
@@ -146,6 +146,7 @@ export const settleMissedYesterday = async (userId: number, todayDate: string): 
       },
     });
     if (!user) return;
+    const todayDate = getTodayDate(user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
     const logs = user.habits.flatMap((h) => h.logs);
     if (!shouldAutoApplyFreeze(user.habits, logs, user.freezeUsages, todayDate)) return;
 

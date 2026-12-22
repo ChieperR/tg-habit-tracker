@@ -3,7 +3,7 @@ import { BotContext } from '../../../types/index.js';
 import { serializeCallback } from '../../../utils/callback.js';
 import { safeEditMessage, safeAnswerCallback } from '../../../utils/telegram.js';
 import { findOrCreateUser } from '../../../services/userService.js';
-import { markHabit, type MarkMode, setHabitTimesPerDay, deleteHabit, graduateHabit, getHabitById, getUserHabitsWithTodayStatus, getUserHabitsWithDateStatus, getHabitReminders, removeHabitReminder } from '../../../services/habitService.js';
+import { markHabit, type MarkMode, setHabitTimesPerDay, deleteHabit, graduateHabit, getHabitById, getUserHabitsWithDateStatus, getHabitReminders, removeHabitReminder } from '../../../services/habitService.js';
 import { buildHabitDetailsView, buildHabitRemindersView, buildTimesPerDayView } from '../../views/habitViews.js';
 import { trackEvent } from '../../../services/analyticsService.js';
 import { showHabitsList } from '../../commands/habits.js';
@@ -12,7 +12,7 @@ import { getGraduatedHabitSummary } from '../../../services/statsService.js';
 import { formatDayProgress, formatScheduleText, formatTimesPerDay } from '../../../utils/format.js';
 import { escapeMarkdown } from '../../../utils/telegram.js';
 import { prisma } from '../../../db/index.js';
-import { formatDayHeader, getDateDaysAgo, getLocalDate, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
+import { getDateDaysAgo, getLocalDate, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
 import { detectAndSendMilestones } from '../../../services/streak/milestoneDelivery.js';
 import { tryEarnFreezes } from '../../../services/streak/freezeService.js';
 import { buildEveningReminder } from '../../../services/reminder/textBuilder.js';
@@ -35,7 +35,7 @@ import { logError } from '../../../utils/log.js';
  *
  * Напоминания и «Привычка добавлена» — день отправки сообщения. Кнопка списка
  * без даты (сообщения, отправленные до появления даты в кнопках) верна, только
- * если в заголовке списка сегодняшний день.
+ * если список показан сегодня.
  * @param dated - День определяется по отправке сообщения
  * @returns Дата YYYY-MM-DD или null, если день неизвестен
  */
@@ -49,8 +49,8 @@ const getShownDate = (
   // У недоступных боту сообщений Telegram присылает date = 0.
   if (!message?.date) return null;
   if (dated) return getLocalDate(new Date(message.date * 1000), timezoneOffset);
-  const text = 'text' in message ? message.text : undefined;
-  return text?.includes(formatDayHeader(todayDate, todayDate)) ? todayDate : null;
+  const shownAt = ('edit_date' in message ? message.edit_date : undefined) ?? message.date;
+  return getLocalDate(new Date(shownAt * 1000), timezoneOffset) === todayDate ? todayDate : null;
 };
 
 /**
@@ -196,15 +196,21 @@ export const handleHabitToggle = async (
   }
 
   if (source === 'evening_reminder') {
-    if (targetDate !== todayDate) {
+    // В чеклисте может быть строка с остатком заморозок, а отметка могла
+    // начислить новую — собираем после её записи.
+    await streakSideEffects;
+
+    const habits = await getUserHabitsWithDateStatus(user.id, targetDate);
+    const dueHabits = habits.filter((h) => h.isDueToday);
+
+    // День сверяем здесь, а не в начале: за время записи могла наступить полночь.
+    if (targetDate !== getTodayDate(timezoneOffset)) {
       // Backdated клик (юзер кликнул старый evening reminder из истории чата).
       // Полноценный buildEveningReminder с trigger'ами и overlay'ами опирается
       // на сегодня (perfect-week ahead, near-milestone и т.п.) — на старый
       // день эти проверки некорректны. Поэтому собираем минимальный чеклист
       // прямо на targetDate, чтобы иконки в списке отражали фактическое
       // состояние того дня.
-      const habits = await getUserHabitsWithDateStatus(user.id, targetDate);
-      const dueHabits = habits.filter((h) => h.isDueToday);
       const [, monthStr, dayStr] = targetDate.split('-');
       let backdatedMsg = `🌙 *Чеклист за ${dayStr}.${monthStr}*\n\n`;
       backdatedMsg += 'Отметь выполненные привычки:\n\n';
@@ -220,20 +226,13 @@ export const handleHabitToggle = async (
       return;
     }
 
-    // В чеклисте может быть строка с остатком заморозок, а отметка могла
-    // начислить новую — пересобираем после её записи.
-    await streakSideEffects;
-
-    const habits = await getUserHabitsWithTodayStatus(user.id, timezoneOffset);
-    const todayHabits = habits.filter((h) => h.isDueToday);
-
     // Используем общий сборщик — тогда trigger'ы / overlay'и / варьируемые
     // intro работают и здесь, а не только при первичной отправке reminder'а.
-    const message = await buildEveningReminder(user.id, timezoneOffset, todayHabits);
+    const message = await buildEveningReminder(user.id, timezoneOffset, dueHabits);
 
     await safeEditMessage(ctx, message, {
       parse_mode: 'Markdown',
-      reply_markup: createEveningChecklistKeyboard(todayHabits),
+      reply_markup: createEveningChecklistKeyboard(dueHabits),
     });
     return;
   }

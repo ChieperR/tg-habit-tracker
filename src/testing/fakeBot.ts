@@ -18,7 +18,7 @@ export type FakeBot = {
   bot: Bot<BotContext>;
   calls: ApiCall[];
   /** Нажатие кнопки под сообщением */
-  press: (updateId: number, data: string, message?: { date?: number; text?: string }) => Promise<void>;
+  press: (updateId: number, data: string, message?: { date?: number; edit_date?: number; text?: string }) => Promise<void>;
 };
 
 /**
@@ -51,6 +51,7 @@ export const createFakeBot = (telegramId: number, onCall?: (call: ApiCall) => vo
           message: {
             message_id: 10,
             date: message.date ?? Math.floor(Date.now() / 1000),
+            ...(message.edit_date ? { edit_date: message.edit_date } : {}),
             chat,
             text: message.text ?? 'x',
           },

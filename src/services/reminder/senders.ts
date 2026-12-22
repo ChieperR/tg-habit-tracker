@@ -5,6 +5,7 @@ import { createMainMenuKeyboard, createEveningChecklistKeyboard } from '../../bo
 import { getChangelogBanner } from '../../changelog.js';
 import { handleDeliveryError, isTemporaryError, postponeDelivery, reminderKey, settleDelivery } from './delivery.js';
 import { formatScheduleText } from '../../utils/format.js';
+import { getTodayDate } from '../../utils/date.js';
 import { buildMorningReminder, buildEveningReminder } from './textBuilder.js';
 import { logError } from '../../utils/log.js';
 
@@ -18,11 +19,12 @@ const reportDeliveryFailure = (
   error: unknown,
   telegramId: bigint,
   userId: number,
-  kind: 'morning' | 'evening'
+  kind: 'morning' | 'evening',
+  timezoneOffset: number
 ): boolean => {
   const key = reminderKey(kind, userId);
   if (isTemporaryError(error)) {
-    postponeDelivery(key, error);
+    postponeDelivery(key, getTodayDate(timezoneOffset), error);
     return false;
   }
   settleDelivery(key);
@@ -66,7 +68,7 @@ export const sendMorningReminder = async (
     settleDelivery(reminderKey('morning', userId));
     return true;
   } catch (error) {
-    return reportDeliveryFailure(error, telegramId, userId, 'morning');
+    return reportDeliveryFailure(error, telegramId, userId, 'morning', timezoneOffset);
   }
 };
 
@@ -103,6 +105,6 @@ export const sendEveningReminder = async (
     settleDelivery(reminderKey('evening', userId));
     return true;
   } catch (error) {
-    return reportDeliveryFailure(error, telegramId, userId, 'evening');
+    return reportDeliveryFailure(error, telegramId, userId, 'evening', timezoneOffset);
   }
 };

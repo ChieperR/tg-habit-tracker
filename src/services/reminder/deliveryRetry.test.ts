@@ -157,6 +157,47 @@ describe('персональное напоминание: сбой отправ
       expect(triedAt).toEqual([0, 1, 3, 7, 15, 30, 45]);
       expect(state.updateMany).toEqual([]);
     });
+
+    it('502 перед полуночью — последняя попытка в 23:59, пауза не съедает её', async () => {
+      const { bot, attempts, recover } = flaky(apiError('Bad Gateway', 502));
+      for (const time of ['23:55', '23:56', '23:58']) {
+        at(`2026-12-31T${time}`);
+        await checkAndSendHabitReminders(bot);
+      }
+      expect(attempts()).toBe(3);
+      recover();
+      at('2026-12-31T23:59');
+      await checkAndSendHabitReminders(bot);
+      expect(attempts()).toBe(4);
+      expect(state.updateMany).toHaveLength(1);
+    });
+
+    it('с новым днём паузы начинаются заново', async () => {
+      const { bot, attempts } = flaky(apiError('Bad Gateway', 502));
+      for (const time of ['23:40', '23:41', '23:43', '23:47', '23:55']) {
+        at(`2026-12-31T${time}`);
+        await checkAndSendHabitReminders(bot);
+      }
+      const before = attempts();
+      const triedAt: number[] = [];
+      for (let minute = 0; minute < 8; minute++) {
+        at(`2027-01-01T00:0${minute}`);
+        const count = attempts();
+        await checkAndSendHabitReminders(bot);
+        if (attempts() > count) triedAt.push(minute);
+      }
+      expect(before).toBe(5);
+      expect(triedAt).toEqual([0, 1, 3, 7]);
+    });
+
+    it('срок от Telegram соблюдается и в 23:59', async () => {
+      const { bot, attempts } = flaky(apiError('Too Many Requests: retry after 600', 429, 600));
+      at('2026-12-31T23:55');
+      await checkAndSendHabitReminders(bot);
+      at('2026-12-31T23:59');
+      await checkAndSendHabitReminders(bot);
+      expect(attempts()).toBe(1);
+    });
   });
 
   it('успешная отправка — время помечается', async () => {

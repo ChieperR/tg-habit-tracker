@@ -1,4 +1,5 @@
 import { CallbackAction } from '../types/index.js';
+import { isCalendarDate } from './date.js';
 
 /**
  * Утилиты для работы с callback data
@@ -113,7 +114,7 @@ export const parseCallback = (data: string): CallbackAction | null => {
           return { type: 'habit_add' };
         case 'day': {
           const date = parts[2];
-          if (!date) return null;
+          if (!date || !isCalendarDate(date)) return null;
           return { type: 'habits_day', date };
         }
         case 'tog': {
@@ -124,7 +125,9 @@ export const parseCallback = (data: string): CallbackAction | null => {
           if (extra === 'hr') return { type: 'habit_toggle', habitId, source: 'habit_reminder' as const };
           if (extra === 'hu') return { type: 'habit_toggle', habitId, source: 'habit_reminder_undo' as const };
           if (extra === 'hc') return { type: 'habit_toggle', habitId, source: 'habit_created' as const };
-          if (extra?.includes('-')) return { type: 'habit_toggle', habitId, date: extra };
+          if (extra?.includes('-')) {
+            return isCalendarDate(extra) ? { type: 'habit_toggle', habitId, date: extra } : null;
+          }
           return { type: 'habit_toggle', habitId };
         }
         case 'del': {

@@ -104,6 +104,14 @@ describe('parseCallback устойчив к мусору', () => {
     expect(parseCallback('h:del:abc')).toBeNull();
   });
 
+  it.each(['2026-12-32', '2027-02-30', '2026-13-01', '2026-1-5', '2026-12-31x', '-'])(
+    'несуществующая дата %s → null',
+    (date) => {
+      expect(parseCallback(`h:tog:5:${date}`)).toBeNull();
+      expect(parseCallback(`h:day:${date}`)).toBeNull();
+    }
+  );
+
   it('habits_day без даты → null', () => {
     expect(parseCallback('h:day')).toBeNull();
   });
