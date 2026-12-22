@@ -3,6 +3,7 @@ import { createAdminBot, setAdminCommands } from './bot/admin/index.js';
 import { initDatabase, closeDatabase } from './db/index.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { initFeedbackBots } from './services/feedbackTransport.js';
+import { logError } from './utils/log.js';
 
 /**
  * Точка входа приложения
@@ -86,13 +87,19 @@ const main = async (): Promise<void> => {
   await Promise.all([
     bot.start(),
     ...(adminBot
-      ? [adminBot.start().catch((e) => console.error('💥 Админ-бот упал:', e))]
+      ? [adminBot.start().catch((e) => logError('💥 Админ-бот упал:', e))]
       : []),
   ]);
 };
 
+// Без обработчика Node печатает объект ошибки целиком, вместе с адресом запроса.
+process.on('uncaughtException', (error) => {
+  logError('💥 Необработанная ошибка:', error);
+  process.exit(1);
+});
+
 // Запуск
 main().catch((error) => {
-  console.error('💥 Критическая ошибка:', error);
+  logError('💥 Критическая ошибка:', error);
   process.exit(1);
 });

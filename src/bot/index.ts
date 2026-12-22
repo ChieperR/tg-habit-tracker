@@ -22,6 +22,7 @@ import {
   setHabitReminderConversation,
   changeHabitReminderConversation,
 } from './conversations/index.js';
+import { logError } from '../utils/log.js';
 
 /**
  * Создаёт и настраивает бота
@@ -99,7 +100,7 @@ export const createBot = (token: string): Bot<BotContext> => {
 
   // Обработка ошибок
   bot.catch((err) => {
-    console.error('Ошибка бота:', err);
+    logError('Ошибка бота:', err);
   });
 
   return bot;

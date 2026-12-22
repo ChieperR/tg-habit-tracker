@@ -9,6 +9,7 @@ import { adminReplyConversation } from './conversations/adminReply.js';
 import { handleAdmin } from './commands/admin.js';
 import { handleAnalytics, showAnalytics } from './commands/analytics.js';
 import { handleFunnel } from './commands/funnel.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Админ-бот (`@adm_SleekHabitTracker_Bot`) — закрытый бот для одного человека.
@@ -125,7 +126,7 @@ export const createAdminBot = (
   });
 
   bot.catch((err) => {
-    console.error('Ошибка админ-бота:', err);
+    logError('Ошибка админ-бота:', err);
   });
 
   return bot;

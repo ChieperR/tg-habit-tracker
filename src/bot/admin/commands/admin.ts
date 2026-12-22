@@ -1,6 +1,7 @@
 import { BotContext } from '../../../types/index.js';
 import { getBotStats } from '../../../services/adminService.js';
 import { getUserSegments } from '../../../services/analyticsService.js';
+import { logError } from '../../../utils/log.js';
 
 /**
  * Обработчик команды /admin — статистика бота. Команда зарегистрирована
@@ -59,7 +60,7 @@ export const handleAdmin = async (ctx: BotContext): Promise<void> => {
 
     await ctx.reply(message, { parse_mode: 'Markdown' });
   } catch (err) {
-    console.error('[admin] Ошибка получения статистики:', err);
+    logError('[admin] Ошибка получения статистики:', err);
     await ctx.reply('❌ Не удалось получить статистику');
   }
 };

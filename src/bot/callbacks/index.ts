@@ -11,6 +11,7 @@ import { handleSettingsCallback } from './handlers/settingsCallbacks.js';
 import { getHabitReminders } from '../../services/habitService.js';
 import { showMainMenu } from './handlers/navigationCallbacks.js';
 import { CANCEL_CONVERSATION_CB, closeCancelledPrompt } from '../conversations/cancelHelper.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Главный обработчик всех callback запросов (тонкий роутер)
@@ -196,7 +197,7 @@ export const handleCallback = async (ctx: BotContext): Promise<void> => {
         await ctx.answerCallbackQuery();
     }
   } catch (error) {
-    console.error('Ошибка обработки callback:', error);
+    logError('Ошибка обработки callback:', error);
     await safeAnswerCallback(ctx, '❌ Произошла ошибка');
   }
 };

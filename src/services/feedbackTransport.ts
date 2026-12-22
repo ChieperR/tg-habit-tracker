@@ -6,6 +6,7 @@ import {
   FeedbackUserContext,
   getFeedbackUserContext,
 } from './feedbackService.js';
+import { logError } from '../utils/log.js';
 
 /**
  * Транспорт уведомлений админу + ответов юзеру.
@@ -115,7 +116,7 @@ export const notifyAdminAboutFeedback = async (
         photoSent = true;
       }
     } catch (e) {
-      console.error('[feedback] failed to re-upload photo for admin:', e);
+      logError('[feedback] failed to re-upload photo for admin:', e);
     }
   }
 
@@ -128,7 +129,7 @@ export const notifyAdminAboutFeedback = async (
         reply_markup: keyboard,
       });
     } catch (e) {
-      console.error('[feedback] failed to notify admin:', e);
+      logError('[feedback] failed to notify admin:', e);
     }
   }
 };
@@ -160,7 +161,7 @@ export const sendAdminMessage = async (
   try {
     await target.api.sendMessage(adminChatId, text, options);
   } catch (e) {
-    console.error('[admin] failed to send admin message:', e);
+    logError('[admin] failed to send admin message:', e);
   }
 };
 
@@ -183,7 +184,7 @@ export const sendReplyToUser = async (
     await userBot.api.sendMessage(userTelegramId.toString(), text);
     return true;
   } catch (e) {
-    console.error(`[feedback] failed to deliver reply to ${userTelegramId}:`, e);
+    logError(`[feedback] failed to deliver reply to ${userTelegramId}:`, e);
     return false;
   }
 };

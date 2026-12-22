@@ -20,6 +20,7 @@ import { nowInTimezone, pickPendingSlots } from './habitReminderSlots.js';
 import { formatDayProgress } from '../../utils/format.js';
 import { shouldAutoApplyFreeze, type StreakHabit, type StreakHabitLog, type StreakFreezeUsage } from '../streak/calculator.js';
 import { autoSpendFreeze } from '../streak/freezeService.js';
+import { hideSecrets, logError } from '../../utils/log.js';
 
 /**
  * Проверяет и отправляет утренние/вечерние напоминания всем пользователям.
@@ -145,12 +146,12 @@ export const checkAndSendHabitReminders = async (
       void trackEvent(habit.userId, 'reminder_sent', { type: 'habit', habitId: habit.id, time: slotTime });
     } catch (error) {
       if (isNetworkError(error)) {
-        console.warn(`[reminder] Сеть недоступна, напоминание привычки ${habit.id} повторю на следующем тике: ${(error as Error).message}`);
+        console.warn(`[reminder] Сеть недоступна, напоминание привычки ${habit.id} повторю на следующем тике: ${hideSecrets((error as Error).message)}`);
         continue;
       }
       const handled = handleDeliveryError(error, habit.user.telegramId, habit.userId);
       if (!handled) {
-        console.error(`[reminder] Ошибка напоминания привычки ${habit.id} для ${habit.user.telegramId}:`, error);
+        logError(`[reminder] Ошибка напоминания привычки ${habit.id} для ${habit.user.telegramId}:`, error);
       }
     }
 
@@ -239,7 +240,7 @@ export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
       if (user.freezeEnabled && user.freezeCount > 0) {
         const yesterdayStr = getPrevDate(todayDate);
         await autoSpendFreeze(user.id, yesterdayStr).catch((err) => {
-          console.error(`[freeze-cron] Ошибка списания freeze для юзера ${user.id}:`, err);
+          logError(`[freeze-cron] Ошибка списания freeze для юзера ${user.id}:`, err);
         });
       } else if (user.lastFreezeEarnStreakDay > 0) {
         // Стрик сломан без покрытия freeze'ом — сбрасываем earn-checkpoint,
@@ -250,7 +251,7 @@ export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
             data: { lastFreezeEarnStreakDay: 0 },
           })
           .catch((err) => {
-            console.error(`[freeze-cron] Ошибка сброса checkpoint для юзера ${user.id}:`, err);
+            logError(`[freeze-cron] Ошибка сброса checkpoint для юзера ${user.id}:`, err);
           });
       }
     }

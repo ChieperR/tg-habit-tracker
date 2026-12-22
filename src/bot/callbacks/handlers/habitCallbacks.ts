@@ -28,6 +28,7 @@ import {
   FREEZE_EARNED_SUFFIX_TWO,
 } from '../../../data/reminderTexts.js';
 import { pickDeterministic, renderTemplate } from '../../../services/streak/textSelector.js';
+import { logError } from '../../../utils/log.js';
 
 /**
  * Переключает статус выполнения привычки
@@ -281,7 +282,7 @@ const processStreakSideEffects = async (
         // добавят непарный * или _.
         await ctx.api.sendMessage(telegramId.toString(), text);
       } catch (err) {
-        console.error('[freeze] failed to send earned notification:', err);
+        logError('[freeze] failed to send earned notification:', err);
       }
     }
 
@@ -293,7 +294,7 @@ const processStreakSideEffects = async (
       perHabit: dayCompleted,
     });
   } catch (err) {
-    console.error('[streak] processStreakSideEffects failed:', err);
+    logError('[streak] processStreakSideEffects failed:', err);
   }
 };
 

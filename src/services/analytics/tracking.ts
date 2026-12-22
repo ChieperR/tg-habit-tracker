@@ -1,4 +1,5 @@
 import { prisma } from '../../db/index.js';
+import { logError } from '../../utils/log.js';
 
 /** Типы аналитических событий */
 export type AnalyticsEventType = 'start' | 'start_returning' | 'checkin' | 'habit_create' | 'habit_delete' | 'habit_graduate' | 'reminder_sent' | 'bot_blocked' | 'view_habits' | 'view_stats' | 'view_changelog' | 'feedback_submitted';
@@ -37,6 +38,6 @@ export const trackEvent = async (
 
     await prisma.$transaction(ops);
   } catch (err) {
-    console.error('[analytics] trackEvent error:', err);
+    logError('[analytics] trackEvent error:', err);
   }
 };

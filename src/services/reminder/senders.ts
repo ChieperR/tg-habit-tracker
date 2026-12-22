@@ -6,6 +6,7 @@ import { getChangelogBanner } from '../../changelog.js';
 import { handleDeliveryError, isNetworkError } from './delivery.js';
 import { formatScheduleText } from '../../utils/format.js';
 import { buildMorningReminder, buildEveningReminder } from './textBuilder.js';
+import { hideSecrets, logError } from '../../utils/log.js';
 
 /**
  * Логирует сбой отправки и решает, считать ли напоминание отправленным.
@@ -20,12 +21,12 @@ const reportDeliveryFailure = (
   kind: 'утреннего' | 'вечернего'
 ): boolean => {
   if (isNetworkError(error)) {
-    console.warn(`[reminder] Сеть недоступна, отправку ${kind} для ${telegramId} повторю на следующем тике: ${(error as Error).message}`);
+    console.warn(`[reminder] Сеть недоступна, отправку ${kind} для ${telegramId} повторю на следующем тике: ${hideSecrets((error as Error).message)}`);
     return false;
   }
   const handled = handleDeliveryError(error, telegramId, userId);
   if (!handled) {
-    console.error(`[reminder] Ошибка отправки ${kind} для ${telegramId}:`, error);
+    logError(`[reminder] Ошибка отправки ${kind} для ${telegramId}:`, error);
   }
   return true;
 };
