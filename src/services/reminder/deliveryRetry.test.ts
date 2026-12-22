@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GrammyError, HttpError } from 'grammy';
 import type { Bot } from 'grammy';
 import type { BotContext } from '../../types/index.js';
 import { checkAndSendHabitReminders } from './scheduler.js';
+import { settleDelivery } from './delivery.js';
 import { sendMorningReminder, sendEveningReminder } from './senders.js';
 
 const state = vi.hoisted(() => ({
@@ -61,10 +62,10 @@ const networkError = (): HttpError =>
     "Network request for 'sendMessage' failed!",
     new Error('getaddrinfo EAI_AGAIN api.telegram.org')
   );
-const apiError = (description: string, code = 400): GrammyError =>
+const apiError = (description: string, code = 400, retryAfter?: number): GrammyError =>
   new GrammyError(
     `Call to 'sendMessage' failed! (${code}: ${description})`,
-    { ok: false, error_code: code, description },
+    { ok: false, error_code: code, description, ...(retryAfter ? { parameters: { retry_after: retryAfter } } : {}) },
     'sendMessage',
     {}
   );
@@ -74,6 +75,7 @@ const botFailingWith = (error: unknown): Bot<BotContext> =>
 
 describe('персональное напоминание: сбой отправки', () => {
   beforeEach(() => {
+    settleDelivery('habit:562');
     state.updateMany.length = 0;
     state.events.length = 0;
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -101,6 +103,62 @@ describe('персональное напоминание: сбой отправ
     expect(state.updateMany).toHaveLength(1);
   });
 
+  describe('временный ответ Telegram вечером 31 декабря', () => {
+    const at = (time: string): void => {
+      vi.setSystemTime(new Date(`${time}:00+03:00`));
+    };
+    /** Бот, который отвечает ошибкой, пока её не снимут; считает попытки. */
+    const flaky = (error: unknown): { bot: Bot<BotContext>; attempts: () => number; recover: () => void } => {
+      let failing = true;
+      let attempts = 0;
+      const sendMessage = async (): Promise<unknown> => {
+        attempts++;
+        if (failing) throw error;
+        return {};
+      };
+      return {
+        bot: { api: { sendMessage } } as unknown as Bot<BotContext>,
+        attempts: () => attempts,
+        recover: () => { failing = false; },
+      };
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      at('2026-12-31T21:00');
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('429 — не раньше, чем просит Telegram, и потом доходит', async () => {
+      const { bot, attempts, recover } = flaky(apiError('Too Many Requests: retry after 150', 429, 150));
+      await checkAndSendHabitReminders(bot);
+      expect(state.updateMany).toEqual([]);
+      recover();
+      at('2026-12-31T21:02');
+      await checkAndSendHabitReminders(bot);
+      expect(attempts()).toBe(1);
+      at('2026-12-31T21:03');
+      await checkAndSendHabitReminders(bot);
+      expect(attempts()).toBe(2);
+      expect(state.updateMany).toHaveLength(1);
+      expect(state.events).toHaveLength(1);
+    });
+
+    it('502 — повтор через минуту, дальше всё реже', async () => {
+      const { bot, attempts } = flaky(apiError('Bad Gateway', 502));
+      const triedAt: number[] = [];
+      for (let minute = 0; minute < 50; minute++) {
+        at(`2026-12-31T21:${String(minute).padStart(2, '0')}`);
+        const before = attempts();
+        await checkAndSendHabitReminders(bot);
+        if (attempts() > before) triedAt.push(minute);
+      }
+      expect(triedAt).toEqual([0, 1, 3, 7, 15, 30, 45]);
+      expect(state.updateMany).toEqual([]);
+    });
+  });
+
   it('успешная отправка — время помечается', async () => {
     const bot = { api: { sendMessage: async () => ({}) } } as unknown as Bot<BotContext>;
     await checkAndSendHabitReminders(bot);
@@ -119,6 +177,14 @@ describe('утреннее и вечернее напоминание: сбой 
     expect(await sendMorningReminder(botFailingWith(networkError()), 100n, 7, 180)).toBe(false);
     expect(await sendEveningReminder(botFailingWith(networkError()), 100n, 7, 180)).toBe(false);
   });
+
+  it.each([[429, 'Too Many Requests: retry after 5'], [500, 'Internal Server Error'], [502, 'Bad Gateway']])(
+    'временный ответ Telegram %i — false: день не помечается',
+    async (code, description) => {
+      expect(await sendMorningReminder(botFailingWith(apiError(description, code)), 100n, 7, 180)).toBe(false);
+      expect(await sendEveningReminder(botFailingWith(apiError(description, code)), 100n, 7, 180)).toBe(false);
+    }
+  );
 
   it('ответ Telegram с ошибкой — true: день помечается, без повтора каждую минуту', async () => {
     expect(await sendMorningReminder(botFailingWith(apiError("Bad Request: can't parse entities")), 100n, 7, 180)).toBe(true);

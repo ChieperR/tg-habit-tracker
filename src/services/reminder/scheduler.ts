@@ -14,12 +14,12 @@ import {
 import { serializeCallback } from '../../utils/callback.js';
 import { trackEvent } from '../analyticsService.js';
 import { sendMorningReminder, sendEveningReminder } from './senders.js';
-import { handleDeliveryError, isNetworkError } from './delivery.js';
+import { canSendNow, handleDeliveryError, isTemporaryError, postponeDelivery, reminderKey, settleDelivery } from './delivery.js';
 import { buildPerHabitReminder } from './textBuilder.js';
 import { nowInTimezone, pickPendingSlots } from './habitReminderSlots.js';
 import { formatDayProgress } from '../../utils/format.js';
 import { settleMissedYesterday } from '../streak/freezeService.js';
-import { hideSecrets, logError } from '../../utils/log.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Проверяет и отправляет утренние/вечерние напоминания всем пользователям.
@@ -42,7 +42,7 @@ export const checkAndSendReminders = async (
       ? user.lastMorningReminderDate
       : user.lastEveningReminderDate;
 
-    if (lastReminderDate === todayDate) {
+    if (lastReminderDate === todayDate || !canSendNow(reminderKey(type, user.id))) {
       continue;
     }
 
@@ -82,7 +82,7 @@ export const checkAndSendReminders = async (
  * У привычки может быть несколько времён: каждое срабатывает раз в день, если
  * привычка сегодня по расписанию и ещё не отмечена. Если наступило сразу
  * несколько времён (бот лежал), уходит одно сообщение, все они помечаются.
- * При сетевой ошибке времена не помечаются — следующий тик повторит отправку.
+ * При временном сбое времена не помечаются — отправка повторится (см. postponeDelivery).
  */
 export const checkAndSendHabitReminders = async (
   bot: Bot<BotContext>
@@ -90,6 +90,8 @@ export const checkAndSendHabitReminders = async (
   const habits = await getHabitsWithReminders();
 
   for (const habit of habits) {
+    const key = reminderKey('habit', habit.id);
+    if (!canSendNow(key)) continue;
     const timezoneOffset = habit.user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
     const { today: todayDate, minutes: nowMinutes } = nowInTimezone(timezoneOffset);
     const pending = pickPendingSlots(habit.reminders, nowMinutes, todayDate);
@@ -143,12 +145,14 @@ export const checkAndSendHabitReminders = async (
         parse_mode: 'Markdown',
         reply_markup: keyboard,
       });
+      settleDelivery(key);
       void trackEvent(habit.userId, 'reminder_sent', { type: 'habit', habitId: habit.id, time: slotTime });
     } catch (error) {
-      if (isNetworkError(error)) {
-        console.warn(`[reminder] Сеть недоступна, напоминание привычки ${habit.id} повторю на следующем тике: ${hideSecrets((error as Error).message)}`);
+      if (isTemporaryError(error)) {
+        postponeDelivery(key, error);
         continue;
       }
+      settleDelivery(key);
       const handled = handleDeliveryError(error, habit.user.telegramId, habit.userId);
       if (!handled) {
         logError(`[reminder] Ошибка напоминания привычки ${habit.id} для ${habit.user.telegramId}:`, error);

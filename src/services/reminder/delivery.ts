@@ -1,5 +1,6 @@
 import { GrammyError } from 'grammy';
 import { trackEvent } from '../analyticsService.js';
+import { hideSecrets } from '../../utils/log.js';
 
 /** Описания ошибок Telegram, при которых не нужно повторять отправку */
 const UNDELIVERABLE_ERRORS = [
@@ -21,13 +22,52 @@ export const resetBlockedTracking = (): void => {
 };
 
 /**
- * Сбой доставки без ответа Telegram: сеть (`HttpError` — DNS, обрыв), таймаут
- * запроса или нечитаемый ответ (grammY кидает их обычным `Error`). Телеграм
- * сообщение не принял, поэтому напоминание не считается отправленным и уходит
- * на следующем минутном тике. Ответ Telegram с ошибкой (`GrammyError`: блок,
- * 400 и т.п.) сюда не относится — его повтор каждую минуту ничего не изменит.
+ * Временный сбой, после которого отправку стоит повторить: сеть или таймаут
+ * (grammY кидает `HttpError` или обычный `Error`), ограничение частоты (429) и
+ * ошибки на стороне Telegram (5xx). Остальные ответы (`GrammyError`: блок, 400
+ * и т.п.) окончательные — повтор ничего не изменит.
  */
-export const isNetworkError = (error: unknown): boolean => !(error instanceof GrammyError);
+export const isTemporaryError = (error: unknown): boolean =>
+  !(error instanceof GrammyError) || error.error_code === 429 || error.error_code >= 500;
+
+const TICK_MS = 60_000;
+/** Дольше этого между повторами не ждём. */
+const MAX_RETRY_DELAY_MS = 15 * TICK_MS;
+
+/** Отложенные повторы: ключ напоминания → сколько было сбоев и когда можно снова. */
+const retries = new Map<string, { failures: number; notBefore: number }>();
+
+/**
+ * Можно ли сейчас отправлять напоминание (нет отложенного повтора).
+ * @param key - Ключ напоминания, см. reminderKey
+ */
+export const canSendNow = (key: string): boolean => (retries.get(key)?.notBefore ?? 0) <= Date.now();
+
+/**
+ * Откладывает повтор после временного сбоя: на сколько попросил Telegram, а
+ * если не просил — 1, 2, 4, 8 и дальше по 15 минут. Число повторов ограничено
+ * сутками: с новым днём вчерашнее напоминание уже не отправляется.
+ */
+export const postponeDelivery = (key: string, error: unknown): void => {
+  const failures = (retries.get(key)?.failures ?? 0) + 1;
+  const retryAfter = error instanceof GrammyError ? error.parameters.retry_after : undefined;
+  // Половина тика запаса: планировщик приходит раз в минуту, а не ровно через минуту после сбоя.
+  const delay = retryAfter !== undefined
+    ? retryAfter * 1000
+    : Math.min(2 ** (failures - 1) * TICK_MS, MAX_RETRY_DELAY_MS) - TICK_MS / 2;
+  retries.set(key, { failures, notBefore: Date.now() + delay });
+  console.warn(
+    `[reminder] Временный сбой, повторю ${key} через ${Math.ceil(delay / 1000)} с: ${hideSecrets((error as Error).message)}`
+  );
+};
+
+/** Напоминание отправлено или окончательно не доставлено — повтор не нужен. */
+export const settleDelivery = (key: string): void => {
+  retries.delete(key);
+};
+
+/** Ключ напоминания: вид и ID юзера (утро, вечер) или привычки. */
+export const reminderKey = (kind: 'morning' | 'evening' | 'habit', id: number): string => `${kind}:${id}`;
 
 /**
  * Проверяет, является ли ошибка Telegram штатной (юзер заблокировал/удалился).
