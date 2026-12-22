@@ -103,7 +103,7 @@ describe('персональное напоминание: сбой отправ
     expect(state.updateMany).toHaveLength(1);
   });
 
-  describe('временный ответ Telegram вечером 31 декабря', () => {
+  describe('временный ответ Telegram вечером', () => {
     const at = (time: string): void => {
       vi.setSystemTime(new Date(`${time}:00+03:00`));
     };
