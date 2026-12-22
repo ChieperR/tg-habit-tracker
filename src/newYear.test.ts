@@ -226,6 +226,17 @@ describe('персональное напоминание после смены 
     await checkAndSendHabitReminders(bot);
     expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1);
   });
+
+  it('за день до создания привычки напоминание не приходит', async () => {
+    setNow('2027-01-01T01:00');
+    const user = await addUser();
+    const habit = await addHabit(user.id, '2027-01-01T00:10', { createdDate: '2027-01-01' });
+    await prisma.habitReminder.create({ data: { habitId: habit.id, time: '20:00' } });
+    await prisma.user.update({ where: { id: user.id }, data: { timezoneOffset: 0 } });
+    const { bot, calls } = createFakeBot(TG);
+    await checkAndSendHabitReminders(bot);
+    expect(calls.filter((c) => c.method === 'sendMessage')).toEqual([]);
+  });
 });
 
 describe('список за 31 декабря, кнопку нажали после полуночи', () => {

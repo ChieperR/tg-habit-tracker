@@ -7,6 +7,7 @@ import {
   parseTime,
   getTodayDate,
   isHabitDueToday,
+  getCreatedDate,
   DEFAULT_TIMEZONE_OFFSET,
   getPrevDate,
 } from '../../utils/date.js';
@@ -90,6 +91,7 @@ export const checkAndSendHabitReminders = async (
   for (const habit of habits) {
     const timezoneOffset = habit.user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
     const { today: todayDate, minutes: nowMinutes } = nowInTimezone(timezoneOffset);
+    if (todayDate < getCreatedDate(habit)) continue;
     const key = reminderKey('habit', habit.id);
     if (!canSendNow(key, todayDate, nowMinutes)) continue;
     const pending = pickPendingSlots(habit.reminders, nowMinutes, todayDate);

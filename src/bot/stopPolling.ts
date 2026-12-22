@@ -2,7 +2,14 @@
  * Остановка приёма обновлений.
  * @module bot/stopPolling
  */
+import type { Update } from 'grammy/types';
 import { logError } from '../utils/log.js';
+
+/** То, что нужно от бота для остановки. */
+type StoppableBot = {
+  stop: () => Promise<void>;
+  handleUpdate: (update: Update) => Promise<void>;
+};
 
 /** Дольше не ждём: без связи с Telegram остановка иначе не закончится. */
 const STOP_TIMEOUT_MS = 20_000;
@@ -11,15 +18,17 @@ const STOP_TIMEOUT_MS = 20_000;
  * Останавливает ботов и ждёт, пока закончится обработка полученных обновлений.
  * `bot.stop()` сразу сообщает Telegram, что последнее обновление принято, и
  * заново его уже не пришлют: базу можно закрывать только после обработки.
+ * Остальные из той же пачки придут заново, поэтому их не начинаем.
  * @param bots - Запущенные боты
  * @param polling - Промис их `bot.start()`: завершается после последнего обработчика
  * @param timeoutMs - Сколько ждать самое большее
  */
 export const stopPolling = async (
-  bots: { stop: () => Promise<void> }[],
+  bots: StoppableBot[],
   polling: Promise<unknown>,
   timeoutMs = STOP_TIMEOUT_MS
 ): Promise<void> => {
+  for (const bot of bots) bot.handleUpdate = async (): Promise<void> => undefined;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);
