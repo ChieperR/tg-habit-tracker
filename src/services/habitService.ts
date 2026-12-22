@@ -5,7 +5,6 @@ import {
   getCreatedDate,
   getTodayDate,
   isHabitDueToday,
-  isHabitDueOnDate,
   getCurrentMinutesInTimezone,
   DEFAULT_TIMEZONE_OFFSET,
 } from '../utils/date.js';
@@ -259,66 +258,11 @@ export const setHabitTimesPerDay = async (
  */
 export const getUserHabitsWithTodayStatus = async (
   userId: number,
-  timezoneOffset: number = 180
-): Promise<HabitWithTodayStatus[]> => {
-  const today = getTodayDate(timezoneOffset);
-  
-  const habits = await prisma.habit.findMany({
-    where: { userId, isActive: true },
-    include: {
-      logs: {
-        where: { date: today },
-        take: 1,
-      },
-      reminders: { select: { time: true }, orderBy: { time: 'asc' } },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  // Получаем последние выполнения для определения isDueToday
-  const habitsWithDueStatus = await Promise.all(
-    habits.map(async (habit) => {
-      const lastCompleted = await prisma.habitLog.findFirst({
-        where: { habitId: habit.id, completed: true },
-        orderBy: { date: 'desc' },
-      });
-
-      const completedToday = habit.logs[0]?.completed ?? false;
-      const frequencyType = habit.frequencyType as FrequencyType;
-      
-      // Если привычка уже выполнена сегодня — она всегда isDueToday,
-      // независимо от интервала (иначе после отметки показывалась бы с 💤)
-      const isDueToday = completedToday || isHabitDueToday({
-        frequencyType,
-        frequencyDays: habit.frequencyDays,
-        weekdays: habit.weekdays,
-        lastCompletedDate: lastCompleted?.date ?? null,
-        todayDate: today,
-      });
-
-      return {
-        id: habit.id,
-        name: habit.name,
-        emoji: habit.emoji,
-        frequencyType,
-        frequencyDays: habit.frequencyDays,
-        weekdays: habit.weekdays,
-        completedToday,
-        isDueToday,
-        timesPerDay: habit.timesPerDay,
-        doneCount: habit.logs[0]?.count ?? 0,
-        targetToday: habit.logs[0]?.target ?? habit.timesPerDay,
-        reminderTimes: habit.reminders.map((r) => r.time),
-      };
-    })
-  );
-
-  return habitsWithDueStatus;
-};
+  timezoneOffset: number = DEFAULT_TIMEZONE_OFFSET
+): Promise<HabitWithTodayStatus[]> => getUserHabitsWithDateStatus(userId, getTodayDate(timezoneOffset));
 
 /**
- * Получает привычки пользователя со статусом на произвольную дату.
- * Использует isHabitDueOnDate (по расписанию) вместо isHabitDueToday.
+ * Получает привычки пользователя со статусом на произвольную дату
  * @param userId - ID пользователя в БД
  * @param date - Целевая дата (YYYY-MM-DD)
  * @returns Массив привычек со статусом на указанную дату
@@ -339,27 +283,27 @@ export const getUserHabitsWithDateStatus = async (
     orderBy: { createdAt: 'asc' },
   });
 
-  const habitsWithStatus = await Promise.all(
+  return Promise.all(
     habits.map(async (habit) => {
-      const firstCompleted = await prisma.habitLog.findFirst({
-        where: { habitId: habit.id, completed: true },
-        orderBy: { date: 'asc' },
+      const lastCompleted = await prisma.habitLog.findFirst({
+        where: { habitId: habit.id, completed: true, date: { lt: date } },
+        orderBy: { date: 'desc' },
       });
 
       const completed = habit.logs[0]?.completed ?? false;
       const frequencyType = habit.frequencyType as FrequencyType;
-      const habitCreatedDate = getCreatedDate(habit);
-      const referenceDate = firstCompleted?.date ?? habitCreatedDate;
-
-      const isDue = date < habitCreatedDate
-        ? false
-        : completed || isHabitDueOnDate({
+      // Выполненная в этот день привычка — всегда «нужна», независимо от
+      // интервала (иначе после отметки показывалась бы с 💤).
+      const isDue =
+        date >= getCreatedDate(habit) &&
+        (completed ||
+          isHabitDueToday({
             frequencyType,
             frequencyDays: habit.frequencyDays,
             weekdays: habit.weekdays,
-            referenceDate,
-            dateStr: date,
-          });
+            lastCompletedDate: lastCompleted?.date ?? null,
+            todayDate: date,
+          }));
 
       return {
         id: habit.id,
@@ -377,8 +321,6 @@ export const getUserHabitsWithDateStatus = async (
       };
     })
   );
-
-  return habitsWithStatus;
 };
 
 /**

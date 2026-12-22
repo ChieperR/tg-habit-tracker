@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { parse } from 'date-fns';
-import { getScheduleLabel, wasHabitDueOnDate, computeWeekStates, getWeeklyData } from './weeklyService.js';
+import { getScheduleLabel, computeWeekStates, getWeeklyData } from './weeklyService.js';
 
 type MockHabit = {
   id: number;
@@ -95,31 +95,6 @@ describe('getScheduleLabel', () => {
   });
 });
 
-describe('wasHabitDueOnDate', () => {
-  const dailyHabit = { frequencyType: 'daily', frequencyDays: 1, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
-
-  it('daily → всегда true', () => {
-    expect(wasHabitDueOnDate(dailyHabit, '2026-01-05', null)).toBe(true);
-  });
-
-  it('interval по firstCompletionDate', () => {
-    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
-    expect(wasHabitDueOnDate(h, '2026-01-04', '2026-01-01')).toBe(true);
-    expect(wasHabitDueOnDate(h, '2026-01-03', '2026-01-01')).toBe(false);
-  });
-
-  it('interval без firstCompletion использует createdAt как reference', () => {
-    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
-    expect(wasHabitDueOnDate(h, '2026-01-04', null)).toBe(true);
-  });
-
-  it('weekdays по дню недели', () => {
-    const h = { frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', createdAt: toDate('2026-01-01'), createdDate: null };
-    expect(wasHabitDueOnDate(h, '2026-01-05', null)).toBe(true); // Mon
-    expect(wasHabitDueOnDate(h, '2026-01-06', null)).toBe(false); // Tue
-  });
-});
-
 describe('computeWeekStates: удалённая привычка', () => {
   const habit = {
     frequencyType: 'daily',
@@ -131,17 +106,17 @@ describe('computeWeekStates: удалённая привычка', () => {
 
   it('до дня удаления — как обычно, с дня удаления — ⏸️, отметки остаются', () => {
     // неделя 05.01–11.01, удалена в четверг 08.01, в среду и в день удаления отмечена
-    const states = computeWeekStates(habit, '2026-01-05', '2026-01-20', new Set(['2026-01-07', '2026-01-08']), new Set(), '2026-01-01');
+    const states = computeWeekStates(habit, '2026-01-05', '2026-01-20', new Set(['2026-01-07', '2026-01-08']), new Set(['2026-01-07', '2026-01-08']), new Set());
     expect(states).toEqual(['missed', 'missed', 'done', 'done', 'off', 'off', 'off']);
   });
 
   it('текущая неделя: дни с дня удаления — ⏸️, а не ⚪', () => {
-    const states = computeWeekStates(habit, '2026-01-05', '2026-01-08', new Set(['2026-01-07']), new Set(), '2026-01-01');
+    const states = computeWeekStates(habit, '2026-01-05', '2026-01-08', new Set(['2026-01-07']), new Set(['2026-01-07']), new Set());
     expect(states).toEqual(['missed', 'missed', 'done', 'off', 'off', 'off', 'off']);
   });
 
   it('у активной привычки дни не обрезаются', () => {
-    const states = computeWeekStates({ ...habit, deletedDate: null }, '2026-01-05', '2026-01-20', new Set(), new Set(), null);
+    const states = computeWeekStates({ ...habit, deletedDate: null }, '2026-01-05', '2026-01-20', new Set(), new Set(), new Set());
     expect(states.every((s) => s === 'missed')).toBe(true);
   });
 });

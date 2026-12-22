@@ -167,6 +167,36 @@ describe('день создания привычки', () => {
   });
 });
 
+describe('раз в три дня: выполнено 25-го, пропущено 28-е, выполнено 29-го', () => {
+  const setup = async (freezes = 1) => {
+    const user = await addUser({ freezeCount: freezes });
+    const habit = await addHabit(user.id, '2026-12-25T12:00', { frequencyType: 'interval', frequencyDays: 3 });
+    await mark(habit.id, '2026-12-25', '2026-12-29');
+    return { user, habit };
+  };
+
+  it('31 декабря — выходной и в списке, и в календаре, заморозка цела', async () => {
+    setNow('2026-12-31T12:00');
+    const { user } = await setup();
+    expect((await getUserHabitsWithTodayStatus(user.id, MSK))[0]!.isDueToday).toBe(false);
+
+    setNow('2027-01-01T01:00');
+    await autoApplyFreezesForMissedDays();
+    expect(await freezeCount(user.id)).toBe(1);
+    expect((await getUserHabitsWithTodayStatus(user.id, MSK))[0]!.isDueToday).toBe(true);
+    expect((await getUserHabitsWithDateStatus(user.id, '2026-12-31'))[0]!.isDueToday).toBe(false);
+    const { rows } = await getWeeklyData(user.id, '2026-12-28', MSK);
+    expect(rows[0]!.states).toEqual(['missed', 'done', 'off', 'off', 'missed', 'future', 'future']);
+  });
+
+  it('не выполнена 1 января — 2 января заморозка тратится за 1 января', async () => {
+    setNow('2027-01-02T01:00');
+    const { user } = await setup();
+    await autoApplyFreezesForMissedDays();
+    expect(await frozen(user.id)).toEqual(['2027-01-01']);
+  });
+});
+
 describe('журнал', () => {
   const fetchError = (): Error =>
     new Error(`request to https://api.telegram.org/bot${FAKE_TOKEN}/sendMessage failed, reason: getaddrinfo EAI_AGAIN`);

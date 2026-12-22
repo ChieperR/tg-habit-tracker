@@ -119,6 +119,11 @@ prisma/
 - `reminders: HabitReminder[]` — personal reminders, one row per time of day
 - `reminderTime` / `lastHabitReminderDate` — не используются (данные перенесены в `HabitReminder`), колонки ждут чистки схемы
 
+- `createdDate: String?` — `YYYY-MM-DD` в TZ юзера, с него привычка существует; читать через `getCreatedDate`
+
+### `ProcessedUpdate`
+- `update_id` нажатий, по которым отметка уже записана (`markHabit`): Telegram присылает обновление повторно, если бот упал до подтверждения
+
 ### `HabitReminder`
 - `time: String` — `HH:MM` in user's local timezone, unique per habit (`[habitId, time]`)
 - `lastSentDate: String?` — `YYYY-MM-DD`, dedup per time
@@ -144,12 +149,10 @@ During `/start`, the bot asks the user to share location or manually enter offse
 **Always pass `timezoneOffset` to date utils — never use raw `new Date()` for user-facing logic.**
 
 ### Habit Due Logic (`isHabitDueOnDate`)
-Located in `src/utils/date.ts`. Three cases:
+Located in `src/utils/date.ts`, built on `isHabitDueToday` — one rule for the list, reminders, calendar, streaks and freezes. Three cases:
 - `daily` → always due
-- `interval` → due if `daysDiff % frequencyDays === 0` from reference date
+- `interval` → due when `frequencyDays` or more passed since the last completion **before that date**: an overdue habit is due every day until done; never completed → due every day. A day it was completed (even early) counts as its day and restarts the interval
 - `weekdays` → due if weekday is in the set
-
-For `interval`, the reference date is the first completion date (or `createdAt` if never completed).
 
 ### Callback Data
 All `callback_data` values are serialized `CallbackAction` objects (JSON).  

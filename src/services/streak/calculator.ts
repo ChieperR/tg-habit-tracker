@@ -4,6 +4,7 @@
  * **Определения:**
  * - Per-habit streak — последовательность due-дней этой привычки, закрытых
  *   completion log'ом ИЛИ freeze'ом. Non-due дни не считаются (счётчик замирает).
+ *   «Раз в N дней» — от последнего выполнения, как в списке (isHabitDueOnDate).
  *   Freeze общий на юзера, поэтому только продлевает серию, начатую настоящей
  *   отметкой этой привычки: серия из одних freeze'ов = 0.
  * - Overall (activity) streak — последовательность дней, в каждый из которых
@@ -86,31 +87,22 @@ export const getEffectiveStartDate = (habit: StreakHabit, logs: StreakHabitLog[]
 export const habitExistsOn = (habit: StreakHabit, dateStr: string): boolean =>
   habit.isActive || (habit.deletedDate !== null && dateStr < habit.deletedDate);
 
-/**
- * Возвращает referenceDate для habit (для interval-расписания).
- * Это дата первого completion (если есть), иначе дата создания привычки.
- */
-const getHabitReferenceDate = (habit: StreakHabit, logs: StreakHabitLog[]): string => {
-  const habitLogs = logs.filter((l) => l.habitId === habit.id && l.completed);
-  if (habitLogs.length === 0) {
-    return getCreatedDate(habit);
-  }
-  const sorted = [...habitLogs].sort((a, b) => a.date.localeCompare(b.date));
-  return sorted[0]!.date;
-};
+/** Дни, когда привычка выполнена полностью: от них считается расписание «раз в N дней». */
+const getCompletedDates = (habit: StreakHabit, logs: StreakHabitLog[]): Set<string> =>
+  new Set(logs.filter((l) => l.habitId === habit.id && l.completed).map((l) => l.date));
 
 /**
  * Проверяет была ли привычка due в указанную дату.
  *
- * **Performance:** для горячих циклов передавать `referenceDate` явно, чтобы не
- * пересчитывать его на каждой итерации (см. calculatePerHabitStreak и
- * calculateOverallStreak — они precompute reference перед loop).
+ * **Performance:** для горячих циклов передавать `completedDates` явно, чтобы не
+ * собирать их на каждой итерации (см. calculatePerHabitStreak и
+ * calculateOverallStreak).
  */
 export const isHabitDue = (
   habit: StreakHabit,
   dateStr: string,
   logs: StreakHabitLog[],
-  referenceDate?: string,
+  completedDates?: Set<string>,
   effectiveStartDate?: string
 ): boolean => {
   // Нижняя граница «существования» привычки. По умолчанию — день создания.
@@ -123,7 +115,7 @@ export const isHabitDue = (
     frequencyType: habit.frequencyType as 'daily' | 'interval' | 'weekdays',
     frequencyDays: habit.frequencyDays,
     weekdays: habit.weekdays,
-    referenceDate: referenceDate ?? getHabitReferenceDate(habit, logs),
+    completedDates: completedDates ?? getCompletedDates(habit, logs),
     dateStr,
   });
 };
@@ -164,16 +156,13 @@ export const calculatePerHabitStreak = (
   if (!habit.isActive) return 0;
   const { maxDays = 365, lenientToday = false } = options;
 
-  const completedDates = new Set(
-    logs.filter((l) => l.habitId === habit.id && l.completed).map((l) => l.date)
-  );
+  const completedDates = getCompletedDates(habit, logs);
   const partialDates = new Set(
     logs.filter((l) => l.habitId === habit.id && !l.completed && isMarked(l)).map((l) => l.date)
   );
   const frozenDates = new Set(freezeUsages.map((f) => f.date));
 
   const startDate = getEffectiveStartDate(habit, logs);
-  const referenceDate = getHabitReferenceDate(habit, logs);
   let streak = 0;
   let pendingFrozen = 0;
   const cursor = parse(endDate, 'yyyy-MM-dd', new Date());
@@ -183,7 +172,7 @@ export const calculatePerHabitStreak = (
     const cursorStr = format(cursor, 'yyyy-MM-dd');
     if (cursorStr < startDate) break;
 
-    if (isHabitDue(habit, cursorStr, logs, referenceDate, startDate)) {
+    if (isHabitDue(habit, cursorStr, logs, completedDates, startDate)) {
       if (completedDates.has(cursorStr)) {
         streak += pendingFrozen + 1;
         pendingFrozen = 0;
@@ -222,16 +211,13 @@ export const calculatePerHabitMaxStreak = (
 ): number => {
   if (!habit.isActive) return 0;
 
-  const completedDates = new Set(
-    logs.filter((l) => l.habitId === habit.id && l.completed).map((l) => l.date)
-  );
+  const completedDates = getCompletedDates(habit, logs);
   const partialDates = new Set(
     logs.filter((l) => l.habitId === habit.id && !l.completed && isMarked(l)).map((l) => l.date)
   );
   const frozenDates = new Set(freezeUsages.map((f) => f.date));
 
   const startDate = getEffectiveStartDate(habit, logs);
-  const referenceDate = getHabitReferenceDate(habit, logs);
 
   let maxStreak = 0;
   let currentRun = 0;
@@ -240,7 +226,7 @@ export const calculatePerHabitMaxStreak = (
   while (true) {
     const cursorStr = format(cursor, 'yyyy-MM-dd');
     if (cursorStr > endDate) break;
-    if (isHabitDue(habit, cursorStr, logs, referenceDate, startDate)) {
+    if (isHabitDue(habit, cursorStr, logs, completedDates, startDate)) {
       if (completedDates.has(cursorStr) || (currentRun > 0 && frozenDates.has(cursorStr))) {
         currentRun++;
         if (currentRun > maxStreak) maxStreak = currentRun;
@@ -300,11 +286,8 @@ export const calculateOverallStreak = (
     endDate
   );
 
-  // Precompute reference dates для каждой привычки — не пересчитываем на
-  // каждой итерации loop'а.
-  const referenceDates = new Map(
-    habits.map((h) => [h.id, getHabitReferenceDate(h, logs)] as const)
-  );
+  // Дни выполнения каждой привычки — не пересобираем на каждой итерации loop'а.
+  const habitCompletedDates = new Map(habits.map((h) => [h.id, getCompletedDates(h, logs)] as const));
 
   let streak = 0;
   let cursor = endDate;
@@ -321,7 +304,7 @@ export const calculateOverallStreak = (
       const anyDue = habits.some(
         (h) =>
           habitExistsOn(h, cursor) &&
-          isHabitDue(h, cursor, logs, referenceDates.get(h.id), startDates.get(h.id))
+          isHabitDue(h, cursor, logs, habitCompletedDates.get(h.id), startDates.get(h.id))
       );
       if (completedDates.has(cursor)) {
         streak++;

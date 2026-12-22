@@ -85,18 +85,37 @@ describe('isHabitDueToday', () => {
 
 describe('isHabitDueOnDate', () => {
   it('daily — всегда true', () => {
-    expect(isHabitDueOnDate({ frequencyType: 'daily', frequencyDays: 1, weekdays: null, referenceDate: null, dateStr: '2026-01-05' })).toBe(true);
+    expect(isHabitDueOnDate({ frequencyType: 'daily', frequencyDays: 1, weekdays: null, completedDates: [], dateStr: '2026-01-05' })).toBe(true);
   });
 
-  it('interval — кратность от referenceDate, не раньше неё', () => {
-    expect(isHabitDueOnDate({ frequencyType: 'interval', frequencyDays: 3, weekdays: null, referenceDate: '2026-01-01', dateStr: '2026-01-04' })).toBe(true);
-    expect(isHabitDueOnDate({ frequencyType: 'interval', frequencyDays: 3, weekdays: null, referenceDate: '2026-01-01', dateStr: '2026-01-03' })).toBe(false);
-    expect(isHabitDueOnDate({ frequencyType: 'interval', frequencyDays: 3, weekdays: null, referenceDate: '2026-01-05', dateStr: '2026-01-01' })).toBe(false);
+  const every3 = { frequencyType: 'interval' as const, frequencyDays: 3, weekdays: null };
+  const due = (completedDates: string[], dateStr: string): boolean =>
+    isHabitDueOnDate({ ...every3, completedDates, dateStr });
+
+  it('interval — от последнего выполнения перед датой, а не от первого', () => {
+    const done = ['2026-12-29', '2026-12-25'];
+    expect(due(done, '2026-12-27')).toBe(false);
+    expect(due(done, '2026-12-28')).toBe(true);
+    expect(due(done, '2026-12-31')).toBe(false);
+    expect(due(done, '2027-01-01')).toBe(true);
+  });
+
+  it('interval — просроченная нужна каждый день, пока не выполнена', () => {
+    expect(['2026-12-28', '2026-12-29', '2027-01-05'].map((d) => due(['2026-12-25'], d))).toEqual([true, true, true]);
+  });
+
+  it('interval — выполненная раньше срока: этот день её, отсчёт от него', () => {
+    const done = ['2026-12-25', '2026-12-27'];
+    expect(['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'].map((d) => due(done, d))).toEqual([true, false, false, true]);
+  });
+
+  it('interval — ни разу не выполнена: нужна каждый день', () => {
+    expect(due([], '2026-12-31')).toBe(true);
   });
 
   it('weekdays — по дню недели', () => {
-    expect(isHabitDueOnDate({ frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', referenceDate: null, dateStr: '2026-01-05' })).toBe(true);
-    expect(isHabitDueOnDate({ frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', referenceDate: null, dateStr: '2026-01-06' })).toBe(false);
+    expect(isHabitDueOnDate({ frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', completedDates: [], dateStr: '2026-01-05' })).toBe(true);
+    expect(isHabitDueOnDate({ frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', completedDates: [], dateStr: '2026-01-06' })).toBe(false);
   });
 });
 
