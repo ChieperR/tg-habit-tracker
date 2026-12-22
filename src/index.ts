@@ -1,4 +1,5 @@
 import { createBot, setCommands } from './bot/index.js';
+import { stopPolling } from './bot/stopPolling.js';
 import { createAdminBot, setAdminCommands } from './bot/admin/index.js';
 import { initDatabase, closeDatabase } from './db/index.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
@@ -61,13 +62,14 @@ const main = async (): Promise<void> => {
   // Запускаем планировщик напоминаний
   startScheduler(bot);
 
+  let polling: Promise<unknown> = Promise.resolve();
+
   // Обработка graceful shutdown
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`\n📴 Получен сигнал ${signal}, завершение работы...`);
 
     stopScheduler();
-    bot.stop();
-    if (adminBot) adminBot.stop();
+    await stopPolling(adminBot ? [bot, adminBot] : [bot], polling);
     await closeDatabase();
 
     console.log('👋 Бот остановлен');
@@ -84,12 +86,13 @@ const main = async (): Promise<void> => {
   // Запускаем оба бота параллельно. Падение админ-бота НЕ должно ронять
   // основной — фидбэк всё равно сохраняется в БД, юзер-фейс продолжает
   // работать, админ-нотификации временно теряются (как при пустом токене).
-  await Promise.all([
+  polling = Promise.all([
     bot.start(),
     ...(adminBot
       ? [adminBot.start().catch((e) => logError('💥 Админ-бот упал:', e))]
       : []),
   ]);
+  await polling;
 };
 
 // Без обработчика Node печатает объект ошибки целиком, вместе с адресом запроса.
