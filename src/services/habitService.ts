@@ -1,8 +1,8 @@
 import { Habit, HabitLog, HabitReminder, Prisma } from '@prisma/client';
-import { format } from 'date-fns';
 import { prisma } from '../db/index.js';
 import { CreateHabitInput, FrequencyType, HabitWithTodayStatus } from '../types/index.js';
 import {
+  getCreatedDate,
   getTodayDate,
   isHabitDueToday,
   isHabitDueOnDate,
@@ -31,6 +31,7 @@ export const createHabit = async (input: CreateHabitInput): Promise<Habit> => {
       frequencyDays: input.frequencyDays ?? 1,
       weekdays: input.weekdays ?? null,
       timesPerDay: Math.min(Math.max(Math.trunc(input.timesPerDay ?? 1), 1), MAX_TIMES_PER_DAY),
+      createdDate: getTodayDate(input.timezoneOffset),
       userId: input.userId,
     },
   });
@@ -347,7 +348,7 @@ export const getUserHabitsWithDateStatus = async (
 
       const completed = habit.logs[0]?.completed ?? false;
       const frequencyType = habit.frequencyType as FrequencyType;
-      const habitCreatedDate = format(habit.createdAt, 'yyyy-MM-dd');
+      const habitCreatedDate = getCreatedDate(habit);
       const referenceDate = firstCompleted?.date ?? habitCreatedDate;
 
       const isDue = date < habitCreatedDate

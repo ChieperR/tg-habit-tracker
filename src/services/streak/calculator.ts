@@ -19,7 +19,7 @@
  */
 
 import { differenceInDays, format, parse, subDays } from 'date-fns';
-import { isHabitDueOnDate } from '../../utils/date.js';
+import { getCreatedDate, isHabitDueOnDate } from '../../utils/date.js';
 
 /**
  * Минимальная форма привычки, нужная для расчётов стрика.
@@ -31,6 +31,8 @@ export type StreakHabit = {
   frequencyDays: number;
   weekdays: string | null;
   createdAt: Date;
+  /** День создания в поясе юзера (YYYY-MM-DD), см. getCreatedDate. */
+  createdDate: string | null;
   isActive: boolean;
   /** День удаления (YYYY-MM-DD), null у активных. */
   deletedDate: string | null;
@@ -60,13 +62,13 @@ export type StreakFreezeUsage = {
 /**
  * Возвращает effective «дата начала жизни» привычки для streak-расчётов.
  *
- * Если у привычки есть completion log'и с датой РАНЬШЕ `habit.createdAt`
+ * Если у привычки есть completion log'и с датой раньше дня создания
  * (юзер backdate'нул через weekly calendar), считаем что фактически привычка
  * существовала с того раннего completion'а — иначе streak-логика
  * проигнорирует backdated дни.
  */
 export const getEffectiveStartDate = (habit: StreakHabit, logs: StreakHabitLog[]): string => {
-  const habitCreatedDate = format(habit.createdAt, 'yyyy-MM-dd');
+  const habitCreatedDate = getCreatedDate(habit);
   const ownCompleted = logs.filter((l) => l.habitId === habit.id && isMarked(l));
   if (ownCompleted.length === 0) return habitCreatedDate;
   let earliest = ownCompleted[0]!.date;
@@ -91,7 +93,7 @@ export const habitExistsOn = (habit: StreakHabit, dateStr: string): boolean =>
 const getHabitReferenceDate = (habit: StreakHabit, logs: StreakHabitLog[]): string => {
   const habitLogs = logs.filter((l) => l.habitId === habit.id && l.completed);
   if (habitLogs.length === 0) {
-    return format(habit.createdAt, 'yyyy-MM-dd');
+    return getCreatedDate(habit);
   }
   const sorted = [...habitLogs].sort((a, b) => a.date.localeCompare(b.date));
   return sorted[0]!.date;
@@ -111,10 +113,10 @@ export const isHabitDue = (
   referenceDate?: string,
   effectiveStartDate?: string
 ): boolean => {
-  // Нижняя граница «существования» привычки. По умолчанию — habit.createdAt.
-  // Per-habit calculator'ы передают effectiveStartDate (`min(createdAt, earliest_completed)`),
-  // чтобы backdated completion дни ДО createdAt тоже считались due.
-  const lowerBound = effectiveStartDate ?? format(habit.createdAt, 'yyyy-MM-dd');
+  // Нижняя граница «существования» привычки. По умолчанию — день создания.
+  // Per-habit calculator'ы передают effectiveStartDate (`min(день создания, earliest_completed)`),
+  // чтобы backdated completion дни до создания тоже считались due.
+  const lowerBound = effectiveStartDate ?? getCreatedDate(habit);
   if (dateStr < lowerBound) return false;
 
   return isHabitDueOnDate({
@@ -206,7 +208,7 @@ export const calculatePerHabitStreak = (
 /**
  * Рассчитывает максимальный per-habit streak за всю историю привычки.
  *
- * Идём от habit.createdAt до endDate, день за днём. Для каждой due-даты
+ * Идём от начала привычки до endDate, день за днём. Для каждой due-даты
  * проверяем completion log или freeze. Если есть — текущий run++. Если нет —
  * фиксируем max(maxStreak, currentRun) и обнуляем run. Non-due дни не меняют
  * счётчик (так же как в calculatePerHabitStreak). Freeze не начинает run, а
@@ -285,7 +287,7 @@ export const calculateOverallStreak = (
   const frozenDates = new Set(freezeUsages.map((f) => f.date));
 
   // Precompute effective start dates для каждой привычки. Если у привычки
-  // есть backdated completion ДО createdAt, эффективное начало смещается
+  // есть backdated completion до дня создания, эффективное начало смещается
   // назад — иначе overall streak не учтёт backdated дни.
   const startDates = new Map(
     habits.map((h) => [h.id, getEffectiveStartDate(h, logs)] as const)

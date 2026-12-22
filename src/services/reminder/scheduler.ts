@@ -129,6 +129,7 @@ export const checkAndSendHabitReminders = async (
         frequencyDays: habit.frequencyDays,
         weekdays: habit.weekdays,
         createdAt: habit.createdAt,
+        createdDate: habit.createdDate,
         isActive: habit.isActive,
         deletedDate: habit.deletedDate,
       },

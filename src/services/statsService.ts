@@ -1,6 +1,6 @@
 import { prisma } from '../db/index.js';
 import { GraduatedHabitStats, HabitStats, UserStats } from '../types/index.js';
-import { getLastNDays, getTodayDate } from '../utils/date.js';
+import { getCreatedDate, getLastNDays, getTodayDate } from '../utils/date.js';
 import { escapeMarkdown } from '../utils/telegram.js';
 import { format, subWeeks, startOfWeek, addDays, parse, differenceInCalendarDays } from 'date-fns';
 import {
@@ -65,6 +65,7 @@ type GraduatedSource = {
   frequencyDays: number;
   weekdays: string | null;
   createdAt: Date;
+  createdDate: string | null;
   deletedDate: string | null;
 };
 
@@ -77,7 +78,7 @@ export const computeGraduatedStats = (
   allLogs: StreakHabitLog[],
   allFreezes: StreakFreezeUsage[]
 ): GraduatedHabitStats => {
-  const graduatedDate = habit.deletedDate ?? format(habit.createdAt, 'yyyy-MM-dd');
+  const graduatedDate = habit.deletedDate ?? getCreatedDate(habit);
   // Серии считаются по истории до дня завершения так же, как у живой привычки.
   const asActive: StreakHabit = { ...habit, isActive: true, deletedDate: null };
   const start = getEffectiveStartDate(asActive, allLogs);
@@ -127,6 +128,7 @@ const computeHabitStats = (
     frequencyDays: number;
     weekdays: string | null;
     createdAt: Date;
+    createdDate: string | null;
     isActive: boolean;
     deletedDate: string | null;
   },
@@ -144,6 +146,7 @@ const computeHabitStats = (
     frequencyDays: habit.frequencyDays,
     weekdays: habit.weekdays,
     createdAt: habit.createdAt,
+    createdDate: habit.createdDate,
     isActive: habit.isActive,
     deletedDate: habit.deletedDate,
   };

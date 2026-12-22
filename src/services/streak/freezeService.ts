@@ -136,6 +136,7 @@ export const settleMissedYesterday = async (userId: number, todayDate: string): 
             frequencyDays: true,
             weekdays: true,
             createdAt: true,
+            createdDate: true,
             isActive: true,
             deletedDate: true,
             logs: { select: { habitId: true, date: true, completed: true, count: true } },

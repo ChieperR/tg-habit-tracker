@@ -4,7 +4,7 @@
  */
 
 import { prisma } from '../db/index.js';
-import { getTodayDate, isHabitDueOnDate, getWeekStartMonday } from '../utils/date.js';
+import { getCreatedDate, getTodayDate, isHabitDueOnDate } from '../utils/date.js';
 import { escapeMarkdown } from '../utils/telegram.js';
 import { calculatePerHabitStreak } from './streak/calculator.js';
 import { format, addDays, parse } from 'date-fns';
@@ -32,6 +32,7 @@ type WeekHabit = {
   frequencyDays: number;
   weekdays: string | null;
   createdAt: Date;
+  createdDate: string | null;
   deletedDate: string | null;
 };
 
@@ -71,12 +72,12 @@ export const getScheduleLabel = (habit: {
  * @returns true если в этот день привычка должна была быть выполнена
  */
 export const wasHabitDueOnDate = (
-  habit: { frequencyType: string; frequencyDays: number; weekdays: string | null; createdAt: Date },
+  habit: { frequencyType: string; frequencyDays: number; weekdays: string | null; createdAt: Date; createdDate: string | null },
   dateStr: string,
   firstCompletionDate: string | null
 ): boolean => {
   const referenceDate =
-    firstCompletionDate ?? format(habit.createdAt, 'yyyy-MM-dd');
+    firstCompletionDate ?? getCreatedDate(habit);
   return isHabitDueOnDate({
     frequencyType: habit.frequencyType as FrequencyType,
     frequencyDays: habit.frequencyDays,
@@ -107,7 +108,7 @@ export const computeWeekStates = (
   firstCompletion: string | null
 ): DayState[] => {
   const monday = parse(weekStartMonday, 'yyyy-MM-dd', new Date());
-  const habitCreatedDate = format(habit.createdAt, 'yyyy-MM-dd');
+  const habitCreatedDate = getCreatedDate(habit);
 
   const states: DayState[] = [];
   for (let d = 0; d < 7; d++) {
@@ -124,7 +125,7 @@ export const computeWeekStates = (
     } else if (completed) {
       states.push('done');
     } else if (frozen && due) {
-      // Freeze продлил стрик привычки (может быть и до createdAt, если серия начата backdated-отметкой)
+      // Freeze продлил стрик привычки (может быть и до создания, если серия начата backdated-отметкой)
       states.push('frozen');
     } else if (dateStr < habitCreatedDate) {
       // День до создания привычки — не могло быть выполнено

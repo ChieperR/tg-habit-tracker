@@ -10,6 +10,7 @@ type MockHabit = {
   frequencyDays: number;
   weekdays: string | null;
   createdAt: Date;
+  createdDate: string | null;
   isActive: boolean;
   deletedDate: string | null;
   graduated?: boolean;
@@ -102,7 +103,7 @@ describe('getUserStats: удалённые привычки', () => {
     frequencyType: 'daily',
     frequencyDays: 1,
     weekdays: null,
-    createdAt: new Date('2026-01-01T00:00:00Z'),
+    createdAt: new Date('2026-01-01T00:00:00Z'), createdDate: null,
     isActive,
     deletedDate: isActive ? null : '2026-01-15',
   });
@@ -169,7 +170,7 @@ describe('getUserStats: удалённые привычки', () => {
 describe('внедрённая привычка', () => {
   const habit = {
     id: 9, userId: 1, name: 'Бег', emoji: '🏃', frequencyType: 'daily', frequencyDays: 1, weekdays: null,
-    createdAt: new Date('2026-01-01T10:00:00Z'), isActive: false, deletedDate: '2026-01-12', graduated: true,
+    createdAt: new Date('2026-01-01T10:00:00Z'), createdDate: null, isActive: false, deletedDate: '2026-01-12', graduated: true,
   };
   // 1–10 января, кроме 5-го.
   const logs = Array.from({ length: 10 }, (_, i) => i + 1)
@@ -205,7 +206,7 @@ describe('всего выполнений — отметки', () => {
   it('полный день на 2 раза даёт 2, частичный 1', async () => {
     db.habits = [{
       id: 3, userId: 1, name: 'Таблетки', emoji: '💊', frequencyType: 'daily', frequencyDays: 1, weekdays: null,
-      createdAt: new Date('2026-01-01T10:00:00Z'), isActive: true, deletedDate: null,
+      createdAt: new Date('2026-01-01T10:00:00Z'), createdDate: null, isActive: true, deletedDate: null,
     }];
     db.logs = [
       { habitId: 3, date: '2026-01-01', completed: true, count: 2, target: 2 } as MockLog,

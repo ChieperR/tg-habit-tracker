@@ -11,6 +11,7 @@ type MockHabit = {
   frequencyDays: number;
   weekdays: string | null;
   createdAt: Date;
+  createdDate: string | null;
   isActive: boolean;
   deletedDate: string | null;
 };
@@ -95,25 +96,25 @@ describe('getScheduleLabel', () => {
 });
 
 describe('wasHabitDueOnDate', () => {
-  const dailyHabit = { frequencyType: 'daily', frequencyDays: 1, weekdays: null, createdAt: toDate('2026-01-01') };
+  const dailyHabit = { frequencyType: 'daily', frequencyDays: 1, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
 
   it('daily → всегда true', () => {
     expect(wasHabitDueOnDate(dailyHabit, '2026-01-05', null)).toBe(true);
   });
 
   it('interval по firstCompletionDate', () => {
-    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01') };
+    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
     expect(wasHabitDueOnDate(h, '2026-01-04', '2026-01-01')).toBe(true);
     expect(wasHabitDueOnDate(h, '2026-01-03', '2026-01-01')).toBe(false);
   });
 
   it('interval без firstCompletion использует createdAt как reference', () => {
-    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01') };
+    const h = { frequencyType: 'interval', frequencyDays: 3, weekdays: null, createdAt: toDate('2026-01-01'), createdDate: null };
     expect(wasHabitDueOnDate(h, '2026-01-04', null)).toBe(true);
   });
 
   it('weekdays по дню недели', () => {
-    const h = { frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', createdAt: toDate('2026-01-01') };
+    const h = { frequencyType: 'weekdays', frequencyDays: 1, weekdays: '1', createdAt: toDate('2026-01-01'), createdDate: null };
     expect(wasHabitDueOnDate(h, '2026-01-05', null)).toBe(true); // Mon
     expect(wasHabitDueOnDate(h, '2026-01-06', null)).toBe(false); // Tue
   });
@@ -124,7 +125,7 @@ describe('computeWeekStates: удалённая привычка', () => {
     frequencyType: 'daily',
     frequencyDays: 1,
     weekdays: null,
-    createdAt: toDate('2026-01-01'),
+    createdAt: toDate('2026-01-01'), createdDate: null,
     deletedDate: '2026-01-08' as string | null,
   };
 
@@ -154,7 +155,7 @@ describe('getWeeklyData: удалённые привычки', () => {
     frequencyType: 'daily',
     frequencyDays: 1,
     weekdays: null,
-    createdAt: toDate('2026-01-01'),
+    createdAt: toDate('2026-01-01'), createdDate: null,
     isActive: deletedDate === null,
     deletedDate,
   });
@@ -196,7 +197,7 @@ describe('getWeeklyData: заморозки', () => {
     frequencyType: 'daily',
     frequencyDays: 1,
     weekdays: null,
-    createdAt: toDate(createdAt),
+    createdAt: toDate(createdAt), createdDate: null,
     isActive: true,
     deletedDate: null,
   });

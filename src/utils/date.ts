@@ -72,6 +72,23 @@ export const getTodayDate = (timezoneOffset: number = DEFAULT_TIMEZONE_OFFSET): 
 };
 
 /**
+ * Календарный день момента времени в часовом поясе юзера
+ * @param at - Момент времени
+ * @param timezoneOffset - Смещение часового пояса в минутах от UTC
+ * @returns Дата YYYY-MM-DD
+ */
+export const getLocalDate = (at: Date, timezoneOffset: number): string =>
+  formatYMDUtc(new Date(at.getTime() + timezoneOffset * 60000));
+
+/**
+ * День, с которого привычка существует
+ * @param habit - Привычка: сохранённый день создания или, если его нет, createdAt
+ * @returns Дата YYYY-MM-DD
+ */
+export const getCreatedDate = (habit: { createdAt: Date; createdDate: string | null }): string =>
+  habit.createdDate ?? getLocalDate(habit.createdAt, DEFAULT_TIMEZONE_OFFSET);
+
+/**
  * Получает дату N дней назад в часовом поясе пользователя
  * @param days - Количество дней назад
  * @param timezoneOffset - Смещение часового пояса

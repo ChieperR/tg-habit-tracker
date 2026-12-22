@@ -47,6 +47,8 @@ export type CreateHabitInput = {
   weekdays?: string;
   /** Сколько раз в день (по умолчанию 1) */
   timesPerDay?: number;
+  /** Часовой пояс юзера: в нём определяется день создания */
+  timezoneOffset: number;
   /** ID пользователя в БД */
   userId: number;
 };

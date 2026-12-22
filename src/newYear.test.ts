@@ -7,7 +7,7 @@ import { prisma } from './db/index.js';
 import { createFakeBot, FAKE_TOKEN } from './testing/fakeBot.js';
 import { autoApplyFreezesForMissedDays } from './services/reminder/scheduler.js';
 import { getWeeklyData } from './services/weeklyService.js';
-import { getUserHabitsWithDateStatus, getUserHabitsWithTodayStatus, markHabit } from './services/habitService.js';
+import { createHabit, getUserHabitsWithDateStatus, getUserHabitsWithTodayStatus, markHabit } from './services/habitService.js';
 import { settleMissedYesterday } from './services/streak/freezeService.js';
 
 const TG = 700;
@@ -140,6 +140,30 @@ describe('заморозка за день, который уже отмечен
     expect(await frozen(user.id)).toEqual([]);
     expect(await freezeCount(user.id)).toBe(1);
     expect(text(calls, 'editMessageText').length).toBe(1);
+  });
+});
+
+describe('привычка, созданная 1 января сразу после полуночи', () => {
+  it('не тратит заморозку за 31 декабря и не считает его пропуском', async () => {
+    setNow('2027-01-01T01:00');
+    const user = await addUser({ freezeCount: 1 });
+    await addHabit(user.id, '2027-01-01T00:30');
+    await autoApplyFreezesForMissedDays();
+    expect(await freezeCount(user.id)).toBe(1);
+    const { rows } = await getWeeklyData(user.id, '2026-12-28', MSK);
+    expect(rows[0]!.states.slice(0, 4)).toEqual(['off', 'off', 'off', 'off']);
+    const [yesterday] = await getUserHabitsWithDateStatus(user.id, '2026-12-31');
+    expect(yesterday!.isDueToday).toBe(false);
+  });
+});
+
+describe('день создания привычки', () => {
+  it('сохраняется по поясу юзера, а не сервера', async () => {
+    setNow('2027-01-01T00:30');
+    const user = await addUser();
+    const input = { name: 'Бег', emoji: '🏃', frequencyType: 'daily' as const, userId: user.id };
+    expect((await createHabit({ ...input, timezoneOffset: MSK })).createdDate).toBe('2027-01-01');
+    expect((await createHabit({ ...input, timezoneOffset: -300 })).createdDate).toBe('2026-12-31');
   });
 });
 

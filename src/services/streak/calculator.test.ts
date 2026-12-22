@@ -27,7 +27,7 @@ const daily = (id: number, createdAt: string, isActive = true, deletedDate: stri
   frequencyType: 'daily',
   frequencyDays: 1,
   weekdays: null,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate,
 });
@@ -37,7 +37,7 @@ const weekly = (id: number, createdAt: string, weekdays: string, isActive = true
   frequencyType: 'weekdays',
   frequencyDays: 1,
   weekdays,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate: null,
 });
@@ -47,7 +47,7 @@ const interval = (id: number, createdAt: string, days: number, isActive = true):
   frequencyType: 'interval',
   frequencyDays: days,
   weekdays: null,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate: null,
 });

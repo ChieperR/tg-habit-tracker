@@ -3,7 +3,7 @@ import { findOrCreateUser } from '../../services/userService.js';
 import { trackEvent } from '../../services/analyticsService.js';
 import { createMainMenuKeyboard, createFrequencyTypeKeyboard, createNewHabitTimesKeyboard, createEmojiKeyboard, createWeekdaysKeyboard, createHabitCreatedKeyboard } from '../keyboards/index.js';
 import { serializeCallback } from '../../utils/callback.js';
-import { isHabitDueToday, getTodayDate, getNextDueDay } from '../../utils/date.js';
+import { DEFAULT_TIMEZONE_OFFSET, isHabitDueToday, getTodayDate, getNextDueDay } from '../../utils/date.js';
 import { formatScheduleText, formatTimesPerDay } from '../../utils/format.js';
 import { createHabit, MAX_TIMES_PER_DAY } from '../../services/habitService.js';
 import { cancelConversationKeyboard, waitTextOrCancel } from './cancelHelper.js';
@@ -233,6 +233,7 @@ export const addHabitConversation = async (
   }
 
   // ===== Создаём привычку =====
+  const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
   const newHabit = await conversation.external(() =>
     createHabit({
       name: habitName,
@@ -241,6 +242,7 @@ export const addHabitConversation = async (
       frequencyDays,
       weekdays,
       timesPerDay,
+      timezoneOffset,
       userId: user.id,
     })
   );
@@ -251,7 +253,6 @@ export const addHabitConversation = async (
   });
 
   const scheduleText = formatScheduleText({ frequencyType, frequencyDays, weekdays: weekdays ?? null, timesPerDay: newHabit.timesPerDay });
-  const timezoneOffset = user.timezoneOffset ?? 180;
   const todayDate = await conversation.external(() => getTodayDate(timezoneOffset));
 
   const dueToday = isHabitDueToday({

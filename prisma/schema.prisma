@@ -192,6 +192,9 @@ model Habit {
   graduated             Boolean  @default(false)
   /// Дата создания
   createdAt             DateTime @default(now())
+  /// День создания (YYYY-MM-DD в часовом поясе пользователя): с него привычка считается
+  /// в стриках, пропусках и календаре. null — день createdAt по Москве (см. getCreatedDate)
+  createdDate           String?
 
   /// Владелец привычки
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
