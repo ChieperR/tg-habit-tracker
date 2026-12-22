@@ -1,4 +1,4 @@
-import { Habit, HabitLog, HabitReminder } from '@prisma/client';
+import { Habit, HabitLog, HabitReminder, Prisma } from '@prisma/client';
 import { format } from 'date-fns';
 import { prisma } from '../db/index.js';
 import { CreateHabitInput, FrequencyType, HabitWithTodayStatus } from '../types/index.js';
@@ -135,6 +135,35 @@ export type MarkResult = {
   previousCount: number;
   /** Нажатие что-то изменило */
   changed: boolean;
+  /** Это же нажатие уже записано раньше (повторная доставка) */
+  repeated: boolean;
+};
+
+/** Одно нажатие на отметку. */
+export type MarkInput = {
+  habitId: number;
+  /** Сколько раз в день сейчас у привычки */
+  timesPerDay: number;
+  /** За какой день (YYYY-MM-DD) */
+  date: string;
+  mode?: MarkMode;
+  /** update_id нажатия */
+  updateId: number;
+};
+
+/** Сколько помнить обработанные нажатия: Telegram хранит недоставленные обновления не дольше суток. */
+const PROCESSED_UPDATE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * Запоминает обновление в той же транзакции, что и его результат.
+ * @returns false, если обновление уже обработано
+ */
+const claimUpdate = async (tx: Prisma.TransactionClient, updateId: number): Promise<boolean> => {
+  const id = BigInt(updateId);
+  if (await tx.processedUpdate.findUnique({ where: { id } })) return false;
+  await tx.processedUpdate.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - PROCESSED_UPDATE_TTL_MS) } } });
+  await tx.processedUpdate.create({ data: { id, createdAt: new Date() } });
+  return true;
 };
 
 /**
@@ -150,46 +179,35 @@ export const nextMarkCount = (current: number, target: number, mode: MarkMode): 
 };
 
 /**
- * Ставит или снимает одну отметку привычки за дату (по умолчанию — сегодня).
- * Сколько нужно за день, фиксируется в логе при первой отметке дня
- * (`target` = timesPerDay привычки), поэтому смена числа раз не переписывает
- * прошлые дни.
- * @param habitId - ID привычки
- * @param timesPerDay - Сколько раз в день сейчас у привычки
- * @param timezoneOffset - Смещение часового пояса
- * @param date - Дата YYYY-MM-DD; если не передана — сегодня
- * @param mode - Вид нажатия (см. MarkMode)
+ * Ставит или снимает одну отметку привычки за дату. Сколько нужно за день,
+ * фиксируется в логе при первой отметке дня (`target` = timesPerDay привычки),
+ * поэтому смена числа раз не переписывает прошлые дни.
+ *
+ * Повторная доставка того же нажатия ничего не меняет: вид нажатия `cycle`
+ * иначе снял бы только что поставленную отметку.
  */
-export const markHabit = async (
-  habitId: number,
-  timesPerDay: number,
-  timezoneOffset: number = 180,
-  date?: string,
-  mode: MarkMode = 'cycle'
-): Promise<MarkResult> => {
-  const targetDate = date ?? getTodayDate(timezoneOffset);
+export const markHabit = async (input: MarkInput): Promise<MarkResult> => {
+  const { habitId, timesPerDay, date, mode = 'cycle', updateId } = input;
   // Чтение и запись в одной транзакции: два быстрых нажатия не теряют отметку.
   return prisma.$transaction(async (tx): Promise<MarkResult> => {
     const existing = await tx.habitLog.findUnique({
-      where: { habitId_date: { habitId, date: targetDate } },
+      where: { habitId_date: { habitId, date } },
     });
     const target = existing?.target ?? timesPerDay;
     const current = existing?.count ?? 0;
     const wasCompleted = existing?.completed ?? false;
+    const unchanged = { count: current, target, completed: wasCompleted, wasCompleted, previousCount: current, changed: false };
+    if (!(await claimUpdate(tx, updateId))) return { ...unchanged, repeated: true };
+
     const count = nextMarkCount(current, target, mode);
     const completed = count >= target;
-    if (existing && count === current && completed === wasCompleted) {
-      return { count, target, completed, wasCompleted, previousCount: current, changed: false };
-    }
-    if (!existing && count === 0) {
-      return { count, target, completed: false, wasCompleted, previousCount: current, changed: false };
-    }
+    if (count === current && completed === wasCompleted) return { ...unchanged, repeated: false };
     await tx.habitLog.upsert({
-      where: { habitId_date: { habitId, date: targetDate } },
-      create: { habitId, date: targetDate, count, target, completed },
+      where: { habitId_date: { habitId, date } },
+      create: { habitId, date, count, target, completed },
       update: { count, completed, markedAt: new Date() },
     });
-    return { count, target, completed, wasCompleted, previousCount: current, changed: true };
+    return { count, target, completed, wasCompleted, previousCount: current, changed: true, repeated: false };
   });
 };
 

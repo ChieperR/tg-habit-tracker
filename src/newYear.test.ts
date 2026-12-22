@@ -36,6 +36,7 @@ const freezeCount = async (userId: number): Promise<number> =>
 
 beforeEach(async () => {
   await prisma.user.deleteMany();
+  await prisma.processedUpdate.deleteMany();
   vi.useFakeTimers({ toFake: ['Date'] });
 });
 afterEach(() => {
@@ -50,6 +51,31 @@ afterAll(async () => {
 it('сервер в UTC: в 00:10 1 января по Москве у процесса ещё 31 декабря', () => {
   setNow('2027-01-01T00:10');
   expect(new Date().getDate()).toBe(31);
+});
+
+describe('повторная доставка нажатия после перезапуска', () => {
+  it('отметка 31 декабря остаётся, когда то же нажатие приходит ещё раз уже 1 января', async () => {
+    setNow('2026-12-31T23:59');
+    const user = await addUser();
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    await createFakeBot(TG).press(500, `h:tog:${habit.id}:er`);
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+
+    const sentAt = Math.floor(Date.now() / 1000);
+    setNow('2027-01-01T00:02');
+    await createFakeBot(TG).press(500, `h:tog:${habit.id}:er`, { date: sentAt });
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+  });
+
+  it('новое нажатие той же кнопки по-прежнему снимает отметку', async () => {
+    setNow('2026-12-31T20:00');
+    const user = await addUser();
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    const { press } = createFakeBot(TG);
+    await press(500, `h:tog:${habit.id}:er`);
+    await press(501, `h:tog:${habit.id}:er`);
+    expect(await completed(habit.id)).toEqual([]);
+  });
 });
 
 describe('журнал', () => {

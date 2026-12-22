@@ -242,3 +242,11 @@ model HabitLog {
   /// Уникальный индекс: одна привычка — одна запись на день
   @@unique([habitId, date])
 }
+
+/// Нажатие, отметка по которому уже записана. Если бот упал до подтверждения обновления, Telegram присылает его ещё раз
+model ProcessedUpdate {
+  /// update_id из Telegram
+  id        BigInt   @id
+  /// Когда обработано (старые строки удаляются, см. claimUpdate)
+  createdAt DateTime @default(now())
+}

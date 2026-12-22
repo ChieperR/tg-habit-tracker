@@ -77,11 +77,17 @@ export const handleHabitToggle = async (
   // снимать отметку, поставленную в другом. Снимает — «↩️ Отменить».
   const mode: MarkMode =
     source === 'habit_reminder' ? 'add' : source === 'habit_reminder_undo' ? 'remove' : 'cycle';
-  const mark = await markHabit(habitId, habit.timesPerDay, timezoneOffset, effectiveDate, mode);
+  const mark = await markHabit({
+    habitId,
+    timesPerDay: habit.timesPerDay,
+    date: targetDate,
+    mode,
+    updateId: ctx.update.update_id,
+  });
   const newStatus = mark.completed;
   const progress = formatDayProgress(mark.count, mark.target);
   const statusText = !mark.changed
-    ? mark.completed ? '✅ Уже отмечено' : '⬜ Отметок нет'
+    ? mark.completed ? '✅ Уже отмечено' : mark.count > 0 ? `☑️ Отмечено ${progress}` : '⬜ Отметок нет'
     : mark.completed
       ? '✅ Выполнено!'
       : mark.count > 0
@@ -92,6 +98,9 @@ export const handleHabitToggle = async (
   // двигает стрик привычки. Для одного раза в день это одно и то же нажатие.
   const becameMarked = mark.previousCount === 0 && mark.count > 0;
   const becameCompleted = mark.completed && !mark.wasCompleted;
+  // Повторная доставка: бот мог упасть между записью отметки и начислениями.
+  // Они повторяемы без вреда, поэтому доводим до конца.
+  const resumed = mark.repeated && mark.count > 0;
 
   // Check-in — первая отметка привычки за день, как и раньше с одной отметкой.
   if (becameMarked) {
@@ -102,7 +111,7 @@ export const handleHabitToggle = async (
 
   // Streak-machinery: milestone delivery + freeze refund + freeze earn.
   const streakSideEffects =
-    becameMarked || becameCompleted
+    becameMarked || becameCompleted || resumed
       ? processStreakSideEffects(
           ctx,
           user.id,
@@ -111,7 +120,7 @@ export const handleHabitToggle = async (
           targetDate,
           todayDate,
           user.freezeEnabled,
-          becameCompleted
+          mark.completed && (becameCompleted || resumed)
         )
       : undefined;
 
