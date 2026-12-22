@@ -197,6 +197,71 @@ describe('раз в три дня: выполнено 25-го, пропущен�
   });
 });
 
+describe('список за 31 декабря, кнопку нажали после полуночи', () => {
+  const buttons = (call: { payload: Record<string, unknown> }): string[] =>
+    (call.payload.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard
+      .flat()
+      .map((b) => b.callback_data);
+  const setup = async () => {
+    setNow('2026-12-31T23:50');
+    const user = await addUser();
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    const fake = createFakeBot(TG);
+    return { user, habit, ...fake };
+  };
+
+  it('отмечается 31 декабря, как написано в сообщении', async () => {
+    const { habit, press, calls } = await setup();
+    await press(500, 'h:list');
+    const shown = calls.find((c) => c.method === 'editMessageText')!;
+    expect(shown.payload.text).toContain('Сегодня, 31 дек');
+    const button = buttons(shown).find((d) => d.startsWith('h:tog:'))!;
+    setNow('2027-01-01T00:10');
+    await press(501, button, { text: String(shown.payload.text) });
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+    expect(text(calls, 'editMessageText').at(-1)).toContain('Вчера, 31 дек');
+  });
+
+  it('старая кнопка без даты ничего не отмечает, а показывает сегодняшний список', async () => {
+    const { habit, press, calls } = await setup();
+    setNow('2027-01-01T00:10');
+    await press(500, `h:tog:${habit.id}`, { text: '📝 Мои привычки — Сегодня, 31 дек' });
+    expect(await completed(habit.id)).toEqual([]);
+    expect(text(calls, 'editMessageText').at(-1)).toContain('Сегодня, 1 янв');
+  });
+
+  it('старая кнопка без даты под сегодняшним списком работает как раньше', async () => {
+    const { habit, press } = await setup();
+    await press(500, `h:tog:${habit.id}`, { text: '📝 Мои привычки — Сегодня, 31 дек' });
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+  });
+
+  it('кнопка под «Привычка добавлена» отмечает день, когда привычку добавили', async () => {
+    const { habit, press } = await setup();
+    const sentAt = Math.floor(Date.now() / 1000);
+    setNow('2027-01-01T00:10');
+    await press(500, `h:tog:${habit.id}:hc`, { date: sentAt });
+    expect(await completed(habit.id)).toEqual(['2026-12-31']);
+  });
+
+  it.each([
+    ['старше семи дней', '2026-12-24'],
+    ['из будущего', '2027-01-02'],
+  ])('дата %s не записывается', async (_name, date) => {
+    const { habit, press } = await setup();
+    setNow('2027-01-01T00:10');
+    await press(500, `h:tog:${habit.id}:${date}`);
+    expect(await completed(habit.id)).toEqual([]);
+  });
+
+  it('ровно семь дней назад отметить можно', async () => {
+    const { habit, press } = await setup();
+    setNow('2027-01-01T00:10');
+    await press(500, `h:tog:${habit.id}:2026-12-25`);
+    expect(await completed(habit.id)).toEqual(['2026-12-25']);
+  });
+});
+
 describe('журнал', () => {
   const fetchError = (): Error =>
     new Error(`request to https://api.telegram.org/bot${FAKE_TOKEN}/sendMessage failed, reason: getaddrinfo EAI_AGAIN`);

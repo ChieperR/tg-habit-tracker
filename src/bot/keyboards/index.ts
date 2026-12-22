@@ -25,8 +25,8 @@ export const createMainMenuKeyboard = (): InlineKeyboard => {
     .text('⚙️ Настройки', serializeCallback({ type: 'settings' }));
 };
 
-/** Максимальное количество дней назад для навигации */
-const MAX_DAYS_BACK = 7;
+/** За сколько прошлых дней можно смотреть и отмечать */
+export const MAX_DAYS_BACK = 7;
 
 /**
  * Создаёт клавиатуру со списком привычек и навигацией по дням
@@ -53,7 +53,7 @@ export const createHabitsListKeyboard = (
       serializeCallback({
         type: 'habit_toggle',
         habitId: habit.id,
-        date: isToday ? undefined : viewDate,
+        date: viewDate,
       })
     );
 

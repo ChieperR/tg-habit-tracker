@@ -166,6 +166,8 @@ serializeCallback({ type: 'habit_toggle', habitId: 42 })
 `habit_toggle:${habitId}`
 ```
 
+Кнопки списка несут дату показанного дня; у напоминаний и «Привычка добавлена» день — дата отправки сообщения. Отметить можно от сегодня до `MAX_DAYS_BACK` дней назад, остальное `handleHabitToggle` не записывает.
+
 ### Conversations (Multi-step Dialogs)
 Uses `@grammyjs/conversations`. All external side-effects (DB calls, etc.) inside a conversation **must** be wrapped in `conversation.external()`.
 

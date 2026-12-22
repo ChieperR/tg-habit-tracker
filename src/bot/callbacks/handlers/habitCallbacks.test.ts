@@ -81,9 +81,18 @@ vi.mock('../../../services/reminder/textBuilder.js', () => ({
 const ctx = {
   from: { id: 100 },
   update: { update_id: 1 },
-  callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 9, 0) / 1000 } },
+  callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 9, 0) / 1000, text: '📝 Мои привычки — Сегодня, 10 янв' } },
   answerCallbackQuery: async () => undefined,
 } as unknown as BotContext;
+
+// Нажимают в тот же день; таймеры настоящие, подменяется только дата.
+const setNow = (hour: number, minute: number): void => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 10, hour, minute) });
+};
+beforeEach(() => setNow(9, 30));
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('handleHabitToggle: удалённая привычка', () => {
   beforeEach(() => {
@@ -210,7 +219,6 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
   afterEach(() => {
     state.timezoneOffset = 180;
     state.log = null;
-    vi.useRealTimers();
   });
 
   it('отметка из напоминания в 00:30 МСК идёт на день сообщения по Москве', async () => {
@@ -219,14 +227,18 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
       ...ctx,
       callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 30) / 1000 } },
     } as unknown as BotContext;
+    setNow(21, 40);
     await handleHabitToggle(night, 6, 'habit_reminder');
     expect(state.toggles).toEqual([[6, '2026-01-11', 'add']]);
   });
 
   it('отметка из списка считает «сегодня» по Москве', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(Date.UTC(2026, 0, 10, 21, 30)));
-    await handleHabitToggle(ctx, 6);
+    setNow(21, 30);
+    const list = {
+      ...ctx,
+      callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 20) / 1000, text: 'Мои привычки — Сегодня, 11 янв' } },
+    } as unknown as BotContext;
+    await handleHabitToggle(list, 6);
     expect(state.toggles).toEqual([[6, '2026-01-11', 'cycle']]);
   });
 });
