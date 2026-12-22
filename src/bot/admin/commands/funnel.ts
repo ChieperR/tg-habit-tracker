@@ -1,5 +1,6 @@
 import { BotContext } from '../../../types/index.js';
 import { getActivationFunnel, getHabitHealthMetrics, getReminderEffectiveness, getStreakBreaks, getBotBlockedCount } from '../../../services/analyticsService.js';
+import { logError } from '../../../utils/log.js';
 
 /**
  * Обработчик команды /funnel — воронка активации + метрики привычек.
@@ -90,7 +91,7 @@ export const handleFunnel = async (ctx: BotContext): Promise<void> => {
       if (chunk) await ctx.reply(chunk, { parse_mode: 'Markdown' });
     }
   } catch (err) {
-    console.error('[funnel] Ошибка:', err);
+    logError('[funnel] Ошибка:', err);
     await ctx.reply('❌ Не удалось получить воронку');
   }
 };

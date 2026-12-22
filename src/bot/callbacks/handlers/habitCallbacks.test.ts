@@ -20,8 +20,8 @@ vi.mock('../../../services/userService.js', () => ({
 vi.mock('../../../services/habitService.js', () => ({
   getHabitById: async () => state.habit,
   // Та же арифметика, что в настоящем markHabit, но лог дня — в state.log.
-  markHabit: async (habitId: number, timesPerDay: number, tz: number, date: string | undefined, mode: string) => {
-    state.toggles.push([habitId, tz, date, mode]);
+  markHabit: async ({ habitId, timesPerDay, date, mode }: { habitId: number; timesPerDay: number; date: string; mode: string }) => {
+    state.toggles.push([habitId, date, mode]);
     const target = state.log?.target ?? timesPerDay;
     const current = state.log?.count ?? 0;
     const wasCompleted = state.log?.completed ?? false;
@@ -32,7 +32,7 @@ vi.mock('../../../services/habitService.js', () => ({
     const completed = count >= target;
     const changed = count !== current || completed !== wasCompleted;
     state.log = { count, target, completed };
-    return { count, target, completed, wasCompleted, previousCount: current, changed };
+    return { count, target, completed, wasCompleted, previousCount: current, changed, repeated: false };
   },
   deleteHabit: async () => true,
   graduateHabit: async () => true,
@@ -61,7 +61,6 @@ vi.mock('../../../db/index.js', () => ({
   },
 }));
 vi.mock('../../../services/streak/freezeService.js', () => ({
-  refundFreeze: async () => null,
   tryEarnFreezes: async () => {
     if (state.slowEarn) {
       await new Promise((r) => setTimeout(r, 20));
@@ -81,9 +80,19 @@ vi.mock('../../../services/reminder/textBuilder.js', () => ({
 // Сообщение напоминания, отправленное 10.01 в 12:00 по Москве.
 const ctx = {
   from: { id: 100 },
-  callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 9, 0) / 1000 } },
+  update: { update_id: 1 },
+  callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 9, 0) / 1000, text: '📝 Мои привычки — Сегодня, 10 янв' } },
   answerCallbackQuery: async () => undefined,
 } as unknown as BotContext;
+
+// Нажимают в тот же день; таймеры настоящие, подменяется только дата.
+const setNow = (hour: number, minute: number): void => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 0, 10, hour, minute) });
+};
+beforeEach(() => setNow(9, 30));
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('handleHabitToggle: удалённая привычка', () => {
   beforeEach(() => {
@@ -118,7 +127,7 @@ describe('handleHabitToggle: удалённая привычка', () => {
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
     state.log = { count: 1, target: 1, completed: true };
     await handleHabitToggle(ctx, 6, 'habit_reminder_undo');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-10', 'remove']]);
+    expect(state.toggles).toEqual([[6, '2026-01-10', 'remove']]);
     expect(state.log).toEqual({ count: 0, target: 1, completed: false });
     state.log = null;
   });
@@ -133,7 +142,7 @@ describe('handleHabitToggle: удалённая привычка', () => {
   it('активная привычка из старого напоминания отмечается за день сообщения', async () => {
     state.habit = { id: 6, userId: 1, isActive: true, deletedDate: null, name: 'Чтение', emoji: '📚' };
     await handleHabitToggle(ctx, 6, 'habit_reminder');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-10', 'add']]);
+    expect(state.toggles).toEqual([[6, '2026-01-10', 'add']]);
     state.log = null;
   });
 });
@@ -210,7 +219,6 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
   afterEach(() => {
     state.timezoneOffset = 180;
     state.log = null;
-    vi.useRealTimers();
   });
 
   it('отметка из напоминания в 00:30 МСК идёт на день сообщения по Москве', async () => {
@@ -219,14 +227,18 @@ describe('handleHabitToggle: часовой пояс не указан', () => {
       ...ctx,
       callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 30) / 1000 } },
     } as unknown as BotContext;
+    setNow(21, 40);
     await handleHabitToggle(night, 6, 'habit_reminder');
-    expect(state.toggles).toEqual([[6, 180, '2026-01-11', 'add']]);
+    expect(state.toggles).toEqual([[6, '2026-01-11', 'add']]);
   });
 
   it('отметка из списка считает «сегодня» по Москве', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(Date.UTC(2026, 0, 10, 21, 30)));
-    await handleHabitToggle(ctx, 6);
-    expect(state.toggles).toEqual([[6, 180, undefined, 'cycle']]);
+    setNow(21, 30);
+    const list = {
+      ...ctx,
+      callbackQuery: { message: { date: Date.UTC(2026, 0, 10, 21, 20) / 1000, text: 'Мои привычки — Сегодня, 11 янв' } },
+    } as unknown as BotContext;
+    await handleHabitToggle(list, 6);
+    expect(state.toggles).toEqual([[6, '2026-01-11', 'cycle']]);
   });
 });

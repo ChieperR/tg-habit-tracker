@@ -3,36 +3,40 @@ import { BotContext, HabitWithTodayStatus } from '../../types/index.js';
 import { getTodayHabits, getUserHabitsWithTodayStatus } from '../habitService.js';
 import { createMainMenuKeyboard, createEveningChecklistKeyboard } from '../../bot/keyboards/index.js';
 import { getChangelogBanner } from '../../changelog.js';
-import { handleDeliveryError, isNetworkError } from './delivery.js';
+import { handleDeliveryError, isTemporaryError, postponeDelivery, reminderKey, settleDelivery } from './delivery.js';
 import { formatScheduleText } from '../../utils/format.js';
+import { getTodayDate } from '../../utils/date.js';
 import { buildMorningReminder, buildEveningReminder } from './textBuilder.js';
+import { logError } from '../../utils/log.js';
 
 /**
- * Логирует сбой отправки и решает, считать ли напоминание отправленным.
- * Сетевая ошибка — нет (false): cron повторит на следующем тике. Ответ
- * Telegram с ошибкой (блок, 400 и т.п.) — да (true): повтор каждую минуту
- * ничего не изменит, lastReminderDate обновится.
+ * Решает, считать ли напоминание отправленным после сбоя. Временный сбой —
+ * нет (false): cron повторит, когда подойдёт срок. Окончательный ответ
+ * Telegram (блок, 400 и т.п.) — да (true): повтор ничего не изменит,
+ * lastReminderDate обновится.
  */
 const reportDeliveryFailure = (
   error: unknown,
   telegramId: bigint,
   userId: number,
-  kind: 'утреннего' | 'вечернего'
+  kind: 'morning' | 'evening',
+  timezoneOffset: number
 ): boolean => {
-  if (isNetworkError(error)) {
-    console.warn(`[reminder] Сеть недоступна, отправку ${kind} для ${telegramId} повторю на следующем тике: ${(error as Error).message}`);
+  const key = reminderKey(kind, userId);
+  if (isTemporaryError(error)) {
+    postponeDelivery(key, getTodayDate(timezoneOffset), error);
     return false;
   }
-  const handled = handleDeliveryError(error, telegramId, userId);
-  if (!handled) {
-    console.error(`[reminder] Ошибка отправки ${kind} для ${telegramId}:`, error);
+  settleDelivery(key);
+  if (!handleDeliveryError(error, telegramId, userId)) {
+    logError(`[reminder] Ошибка отправки ${key} для ${telegramId}:`, error);
   }
   return true;
 };
 
 /**
  * Отправляет утреннее напоминание пользователю
- * @returns true если отправлено или Telegram ответил ошибкой, false при сетевой ошибке (повтор на следующем тике)
+ * @returns true если отправлено или Telegram окончательно отказал, false при временном сбое (будет повтор)
  */
 export const sendMorningReminder = async (
   bot: Bot<BotContext>,
@@ -61,15 +65,16 @@ export const sendMorningReminder = async (
       parse_mode: 'Markdown',
       reply_markup: createMainMenuKeyboard(),
     });
+    settleDelivery(reminderKey('morning', userId));
     return true;
   } catch (error) {
-    return reportDeliveryFailure(error, telegramId, userId, 'утреннего');
+    return reportDeliveryFailure(error, telegramId, userId, 'morning', timezoneOffset);
   }
 };
 
 /**
  * Отправляет вечернее напоминание пользователю
- * @returns true если отправлено или Telegram ответил ошибкой, false при сетевой ошибке (повтор на следующем тике)
+ * @returns true если отправлено или Telegram окончательно отказал, false при временном сбое (будет повтор)
  */
 export const sendEveningReminder = async (
   bot: Bot<BotContext>,
@@ -97,8 +102,9 @@ export const sendEveningReminder = async (
       parse_mode: 'Markdown',
       reply_markup: createEveningChecklistKeyboard(todayHabits),
     });
+    settleDelivery(reminderKey('evening', userId));
     return true;
   } catch (error) {
-    return reportDeliveryFailure(error, telegramId, userId, 'вечернего');
+    return reportDeliveryFailure(error, telegramId, userId, 'evening', timezoneOffset);
   }
 };

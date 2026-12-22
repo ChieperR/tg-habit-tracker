@@ -22,6 +22,7 @@ import {
   setHabitReminderConversation,
   changeHabitReminderConversation,
 } from './conversations/index.js';
+import { logError } from '../utils/log.js';
 
 /**
  * Создаёт и настраивает бота
@@ -44,8 +45,8 @@ export const createBot = (token: string): Bot<BotContext> => {
 
   // Фильтр устаревших сообщений: если бот лежал и при старте получает лавину
   // накопленных updates, всё что старше 5 минут — silent ignore. Callback'и
-  // не фильтруем — они идемпотентны и несут дату действия в callback_data,
-  // повторная обработка не ломает данные.
+  // не фильтруем: отметки помнят update_id, и повторно доставленное нажатие
+  // их не меняет (см. markHabit).
   bot.use(async (ctx, next) => {
     const msgDate = ctx.message?.date;
     if (msgDate && Date.now() / 1000 - msgDate > 300) {
@@ -99,7 +100,7 @@ export const createBot = (token: string): Bot<BotContext> => {
 
   // Обработка ошибок
   bot.catch((err) => {
-    console.error('Ошибка бота:', err);
+    logError('Ошибка бота:', err);
   });
 
   return bot;

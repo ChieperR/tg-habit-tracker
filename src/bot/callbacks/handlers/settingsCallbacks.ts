@@ -2,6 +2,7 @@ import { BotContext } from '../../../types/index.js';
 import { safeAnswerCallback } from '../../../utils/telegram.js';
 import { findOrCreateUser, updateUserSettings } from '../../../services/userService.js';
 import { showSettings } from '../../commands/settings.js';
+import { logError } from '../../../utils/log.js';
 
 /**
  * Обрабатывает callbacks настроек
@@ -58,7 +59,7 @@ export const handleSettingsCallback = async (ctx: BotContext, data: string): Pro
         await ctx.answerCallbackQuery();
     }
   } catch (error) {
-    console.error('Ошибка обработки settings callback:', error);
+    logError('Ошибка обработки settings callback:', error);
     await safeAnswerCallback(ctx, '❌ Произошла ошибка');
   }
 };

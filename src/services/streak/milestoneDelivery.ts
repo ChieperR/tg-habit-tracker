@@ -45,6 +45,7 @@ import {
   getEarlyAdopterRank,
   qualifiesForEarlyAdopterBonus,
 } from './achievementService.js';
+import { logError } from '../../utils/log.js';
 
 /** Сводное описание сработавшего milestone'а. */
 type TriggeredMilestone = {
@@ -158,7 +159,7 @@ export const detectAndSendMilestones = async (
       ...(effectIds[0] ? { message_effect_id: effectIds[0] } : {}),
     } as Parameters<typeof api.sendMessage>[2]);
   } catch (err) {
-    console.error('[milestoneDelivery] failed to send congratulation:', err);
+    logError('[milestoneDelivery] failed to send congratulation:', err);
     return;
   }
 
@@ -170,7 +171,7 @@ export const detectAndSendMilestones = async (
         message_effect_id: effectIds[1],
       } as Parameters<typeof api.sendMessage>[2]);
     } catch (err) {
-      console.error('[milestoneDelivery] failed to send secondary effect:', err);
+      logError('[milestoneDelivery] failed to send secondary effect:', err);
     }
   }
 };

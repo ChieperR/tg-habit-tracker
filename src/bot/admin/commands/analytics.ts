@@ -3,6 +3,7 @@ import { BotContext } from '../../../types/index.js';
 import { getAnalytics, getAnalyticsForRange, AnalyticsPeriod } from '../../../services/analyticsService.js';
 import { serializeCallback } from '../../../utils/callback.js';
 import { safeEditMessage } from '../../../utils/telegram.js';
+import { logError } from '../../../utils/log.js';
 
 /**
  * Команда /analytics — аналитика бота. Зарегистрирована в админ-боте,
@@ -176,7 +177,7 @@ export const handleAnalytics = async (ctx: BotContext): Promise<void> => {
       reply_markup: keyboard,
     });
   } catch (err) {
-    console.error('[analytics] Ошибка получения аналитики:', err);
+    logError('[analytics] Ошибка получения аналитики:', err);
     await ctx.reply('❌ Не удалось получить аналитику');
   }
 };

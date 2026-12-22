@@ -15,7 +15,7 @@ const daily = (id: number, createdAt: string, isActive = true): StreakHabit => (
   frequencyType: 'daily',
   frequencyDays: 1,
   weekdays: null,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate: null,
 });

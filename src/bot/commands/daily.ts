@@ -1,6 +1,7 @@
 import { BotContext } from '../../types/index.js';
 import { findOrCreateUser } from '../../services/userService.js';
 import { sendMorningReminder, sendEveningReminder } from '../../services/reminderService.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Обработчик команды /daily (для тестирования напоминаний)
@@ -55,7 +56,7 @@ export const handleDaily = async (ctx: BotContext): Promise<void> => {
       user.lastSeenChangelog
     );
   } catch (error) {
-    console.error('Ошибка отправки тестовых напоминаний:', error);
+    logError('Ошибка отправки тестовых напоминаний:', error);
     await ctx.reply('❌ Произошла ошибка при отправке напоминаний');
   }
 };

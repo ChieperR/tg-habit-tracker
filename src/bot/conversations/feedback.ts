@@ -9,6 +9,7 @@ import { notifyAdminAboutFeedback } from '../../services/feedbackTransport.js';
 import { trackEvent } from '../../services/analyticsService.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { safeAnswerCallback } from '../../utils/telegram.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Диалог отправки фидбэка
@@ -192,12 +193,12 @@ export const feedbackConversation = async (
       try {
         await trackEvent(user.id, 'feedback_submitted', { feedbackId: created.id });
       } catch (e) {
-        console.error('[feedback] trackEvent failed:', e);
+        logError('[feedback] trackEvent failed:', e);
       }
       try {
         await notifyAdminAboutFeedback(created);
       } catch (e) {
-        console.error('[feedback] notifyAdminAboutFeedback failed:', e);
+        logError('[feedback] notifyAdminAboutFeedback failed:', e);
       }
     });
 

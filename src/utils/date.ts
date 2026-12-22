@@ -72,6 +72,30 @@ export const getTodayDate = (timezoneOffset: number = DEFAULT_TIMEZONE_OFFSET): 
 };
 
 /**
+ * Календарный день момента времени в часовом поясе юзера
+ * @param at - Момент времени
+ * @param timezoneOffset - Смещение часового пояса в минутах от UTC
+ * @returns Дата YYYY-MM-DD
+ */
+export const getLocalDate = (at: Date, timezoneOffset: number): string =>
+  formatYMDUtc(new Date(at.getTime() + timezoneOffset * 60000));
+
+/**
+ * День, с которого привычка существует
+ * @param habit - Привычка: сохранённый день создания или, если его нет, createdAt
+ * @returns Дата YYYY-MM-DD
+ */
+export const getCreatedDate = (habit: { createdAt: Date; createdDate: string | null }): string =>
+  habit.createdDate ?? getLocalDate(habit.createdAt, DEFAULT_TIMEZONE_OFFSET);
+
+/**
+ * Настоящая ли это дата календаря в виде YYYY-MM-DD (2026-12-32 и 2027-02-30 — нет)
+ * @param value - Строка из кнопки
+ */
+export const isCalendarDate = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && formatYMDUtc(new Date(`${value}T00:00:00Z`)) === value;
+
+/**
  * Получает дату N дней назад в часовом поясе пользователя
  * @param days - Количество дней назад
  * @param timezoneOffset - Смещение часового пояса
@@ -221,46 +245,31 @@ export type HabitDueOnDateParams = {
   frequencyType: 'daily' | 'interval' | 'weekdays';
   frequencyDays: number;
   weekdays: string | null;
-  /** Для interval: дата первого выполнения или создания привычки (YYYY-MM-DD) */
-  referenceDate: string | null;
+  /** Дни, когда привычка выполнена полностью (YYYY-MM-DD, порядок любой) */
+  completedDates: Iterable<string>;
   /** Проверяемая дата (YYYY-MM-DD) */
   dateStr: string;
 };
 
 /**
- * Проверяет, была ли привычка запланирована на указанную дату
+ * Была ли привычка запланирована на дату — тем же правилом, что список и
+ * напоминания (isHabitDueToday) в тот день. «Раз в N дней» считается от
+ * последнего выполнения перед датой: просроченная привычка нужна каждый день,
+ * пока не выполнена. День, когда её выполнили (в том числе раньше срока), — её
+ * день: от него идёт следующий отсчёт.
  * @param params - Параметры привычки и дата
  * @returns true если в этот день привычка должна была быть выполнена
  */
 export const isHabitDueOnDate = (params: HabitDueOnDateParams): boolean => {
-  const { frequencyType, frequencyDays, weekdays, referenceDate, dateStr } = params;
-
-  switch (frequencyType) {
-    case 'daily':
-      return true;
-
-    case 'interval': {
-      if (!referenceDate) {
-        return true;
-      }
-      const ref = parse(referenceDate, 'yyyy-MM-dd', new Date());
-      const date = parse(dateStr, 'yyyy-MM-dd', new Date());
-      const diffDays = differenceInDays(date, ref);
-      return diffDays >= 0 && diffDays % frequencyDays === 0;
+  const { completedDates, dateStr, ...schedule } = params;
+  let lastCompletedDate: string | null = null;
+  if (schedule.frequencyType === 'interval') {
+    for (const date of completedDates) {
+      if (date === dateStr) return true;
+      if (date < dateStr && (lastCompletedDate === null || date > lastCompletedDate)) lastCompletedDate = date;
     }
-
-    case 'weekdays': {
-      if (!weekdays) {
-        return false;
-      }
-      const dayOfWeek = getDayOfWeek(dateStr);
-      const allowedDays = weekdays.split(',').map(Number);
-      return allowedDays.includes(dayOfWeek);
-    }
-
-    default:
-      return true;
   }
+  return isHabitDueToday({ ...schedule, lastCompletedDate, todayDate: dateStr });
 };
 
 /**

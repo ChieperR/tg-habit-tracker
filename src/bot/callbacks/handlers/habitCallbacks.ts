@@ -3,18 +3,18 @@ import { BotContext } from '../../../types/index.js';
 import { serializeCallback } from '../../../utils/callback.js';
 import { safeEditMessage, safeAnswerCallback } from '../../../utils/telegram.js';
 import { findOrCreateUser } from '../../../services/userService.js';
-import { markHabit, type MarkMode, setHabitTimesPerDay, deleteHabit, graduateHabit, getHabitById, getUserHabitsWithTodayStatus, getUserHabitsWithDateStatus, getHabitReminders, removeHabitReminder } from '../../../services/habitService.js';
+import { markHabit, type MarkMode, setHabitTimesPerDay, deleteHabit, graduateHabit, getHabitById, getUserHabitsWithDateStatus, getHabitReminders, removeHabitReminder } from '../../../services/habitService.js';
 import { buildHabitDetailsView, buildHabitRemindersView, buildTimesPerDayView } from '../../views/habitViews.js';
 import { trackEvent } from '../../../services/analyticsService.js';
 import { showHabitsList } from '../../commands/habits.js';
-import { createEveningChecklistKeyboard, createDeleteConfirmKeyboard, createHabitCreatedKeyboard, createGraduateConfirmKeyboard, createGraduatedKeyboard } from '../../keyboards/index.js';
+import { MAX_DAYS_BACK, createEveningChecklistKeyboard, createDeleteConfirmKeyboard, createHabitCreatedKeyboard, createGraduateConfirmKeyboard, createGraduatedKeyboard } from '../../keyboards/index.js';
 import { getGraduatedHabitSummary } from '../../../services/statsService.js';
 import { formatDayProgress, formatScheduleText, formatTimesPerDay } from '../../../utils/format.js';
 import { escapeMarkdown } from '../../../utils/telegram.js';
 import { prisma } from '../../../db/index.js';
-import { formatYMDUtc, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
+import { getDateDaysAgo, getLocalDate, getTodayDate, DEFAULT_TIMEZONE_OFFSET } from '../../../utils/date.js';
 import { detectAndSendMilestones } from '../../../services/streak/milestoneDelivery.js';
-import { tryEarnFreezes, refundFreeze } from '../../../services/streak/freezeService.js';
+import { tryEarnFreezes } from '../../../services/streak/freezeService.js';
 import { buildEveningReminder } from '../../../services/reminder/textBuilder.js';
 import {
   calculateOverallStreak,
@@ -28,6 +28,30 @@ import {
   FREEZE_EARNED_SUFFIX_TWO,
 } from '../../../data/reminderTexts.js';
 import { pickDeterministic, renderTemplate } from '../../../services/streak/textSelector.js';
+import { logError } from '../../../utils/log.js';
+
+/**
+ * День, который человек видит в сообщении, если его нет в самой кнопке.
+ *
+ * Напоминания и «Привычка добавлена» — день отправки сообщения. Кнопка списка
+ * без даты (сообщения, отправленные до появления даты в кнопках) верна, только
+ * если список показан сегодня.
+ * @param dated - День определяется по отправке сообщения
+ * @returns Дата YYYY-MM-DD или null, если день неизвестен
+ */
+const getShownDate = (
+  ctx: BotContext,
+  dated: boolean,
+  todayDate: string,
+  timezoneOffset: number
+): string | null => {
+  const message = ctx.callbackQuery?.message;
+  // У недоступных боту сообщений Telegram присылает date = 0.
+  if (!message?.date) return null;
+  if (dated) return getLocalDate(new Date(message.date * 1000), timezoneOffset);
+  const shownAt = ('edit_date' in message ? message.edit_date : undefined) ?? message.date;
+  return getLocalDate(new Date(shownAt * 1000), timezoneOffset) === todayDate ? todayDate : null;
+};
 
 /**
  * Переключает статус выполнения привычки
@@ -51,24 +75,21 @@ export const handleHabitToggle = async (
 
   const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
   const todayDate = getTodayDate(timezoneOffset);
-  // Отметка из reminder'а (evening или per-habit) засчитывается на дату
-  // отправки ИМЕННО ЭТОГО сообщения, а не на текущий день. Берём
-  // `message.date` (Unix UTC от Telegram) — встроенная мета, не упёрлись бы
-  // в 64-байтный лимит callback_data. Срабатывает только если юзер сам не
-  // передал date (чтобы явный backdating через weekly calendar не перебивался).
-  let effectiveDate = date;
   const fromHabitReminder = source === 'habit_reminder' || source === 'habit_reminder_undo';
-  if (!effectiveDate && (source === 'evening_reminder' || fromHabitReminder)) {
-    const msgDateSec = ctx.callbackQuery?.message?.date;
-    if (msgDateSec) {
-      effectiveDate = formatYMDUtc(new Date(msgDateSec * 1000 + timezoneOffset * 60000));
-    }
-  }
-  const targetDate = effectiveDate ?? todayDate;
+  const targetDate = date ?? getShownDate(ctx, source !== undefined, todayDate, timezoneOffset);
   // Кнопки старых сообщений: отметки удалённой привычки застывают в момент
   // удаления, переключать их нельзя ни за какой день.
   if (!habit.isActive) {
     await safeAnswerCallback(ctx, habit.graduated ? '🏆 Привычка внедрена' : '🗑 Привычка удалена');
+    return;
+  }
+  const tooOld = targetDate !== null && targetDate < getDateDaysAgo(MAX_DAYS_BACK, timezoneOffset);
+  if (targetDate === null || targetDate > todayDate || tooOld) {
+    await safeAnswerCallback(
+      ctx,
+      tooOld ? `📅 Отметить можно только за последние ${MAX_DAYS_BACK} дней` : '📅 Список обновлён на сегодня, отметь ещё раз'
+    );
+    if (!source) await showHabitsList(ctx);
     return;
   }
   // «✅ Выполнено» в персональном напоминании только добавляет отметку: за день
@@ -76,11 +97,18 @@ export const handleHabitToggle = async (
   // снимать отметку, поставленную в другом. Снимает — «↩️ Отменить».
   const mode: MarkMode =
     source === 'habit_reminder' ? 'add' : source === 'habit_reminder_undo' ? 'remove' : 'cycle';
-  const mark = await markHabit(habitId, habit.timesPerDay, timezoneOffset, effectiveDate, mode);
+  const mark = await markHabit({
+    habitId,
+    userId: user.id,
+    timesPerDay: habit.timesPerDay,
+    date: targetDate,
+    mode,
+    updateId: ctx.update.update_id,
+  });
   const newStatus = mark.completed;
   const progress = formatDayProgress(mark.count, mark.target);
   const statusText = !mark.changed
-    ? mark.completed ? '✅ Уже отмечено' : '⬜ Отметок нет'
+    ? mark.completed ? '✅ Уже отмечено' : mark.count > 0 ? `☑️ Отмечено ${progress}` : '⬜ Отметок нет'
     : mark.completed
       ? '✅ Выполнено!'
       : mark.count > 0
@@ -91,17 +119,19 @@ export const handleHabitToggle = async (
   // двигает стрик привычки. Для одного раза в день это одно и то же нажатие.
   const becameMarked = mark.previousCount === 0 && mark.count > 0;
   const becameCompleted = mark.completed && !mark.wasCompleted;
+  // Повторная доставка: бот мог упасть между записью отметки и начислениями.
+  // Они повторяемы без вреда, поэтому доводим до конца.
+  const resumed = mark.repeated && mark.count > 0;
 
   // Check-in — первая отметка привычки за день, как и раньше с одной отметкой.
   if (becameMarked) {
     void trackEvent(user.id, 'checkin', { habitId, source: source ?? 'habit_list' });
   }
 
-  await safeAnswerCallback(ctx, statusText);
-
-  // Streak-machinery: milestone delivery + freeze refund + freeze earn.
+  // Streak-machinery: milestone delivery + freeze earn. Запускается до ответа
+  // на нажатие: отметка уже записана, сбой ответа не должен отменить начисления.
   const streakSideEffects =
-    becameMarked || becameCompleted
+    becameMarked || becameCompleted || resumed
       ? processStreakSideEffects(
           ctx,
           user.id,
@@ -110,9 +140,11 @@ export const handleHabitToggle = async (
           targetDate,
           todayDate,
           user.freezeEnabled,
-          becameCompleted
+          mark.completed && (becameCompleted || resumed)
         )
       : undefined;
+
+  await safeAnswerCallback(ctx, statusText).catch((err) => logError('Ответ на нажатие не отправлен:', err));
 
   if (fromHabitReminder) {
     const safeName = escapeMarkdown(habit.name);
@@ -164,17 +196,22 @@ export const handleHabitToggle = async (
   }
 
   if (source === 'evening_reminder') {
-    const asOfDate = effectiveDate ?? todayDate;
-    if (asOfDate !== todayDate) {
+    // В чеклисте может быть строка с остатком заморозок, а отметка могла
+    // начислить новую — собираем после её записи.
+    await streakSideEffects;
+
+    const habits = await getUserHabitsWithDateStatus(user.id, targetDate);
+    const dueHabits = habits.filter((h) => h.isDueToday);
+
+    // День сверяем здесь, а не в начале: за время записи могла наступить полночь.
+    if (targetDate !== getTodayDate(timezoneOffset)) {
       // Backdated клик (юзер кликнул старый evening reminder из истории чата).
       // Полноценный buildEveningReminder с trigger'ами и overlay'ами опирается
       // на сегодня (perfect-week ahead, near-milestone и т.п.) — на старый
       // день эти проверки некорректны. Поэтому собираем минимальный чеклист
-      // прямо на asOfDate, чтобы иконки в списке отражали фактическое
+      // прямо на targetDate, чтобы иконки в списке отражали фактическое
       // состояние того дня.
-      const habits = await getUserHabitsWithDateStatus(user.id, asOfDate);
-      const dueHabits = habits.filter((h) => h.isDueToday);
-      const [, monthStr, dayStr] = asOfDate.split('-');
+      const [, monthStr, dayStr] = targetDate.split('-');
       let backdatedMsg = `🌙 *Чеклист за ${dayStr}.${monthStr}*\n\n`;
       backdatedMsg += 'Отметь выполненные привычки:\n\n';
       for (const h of dueHabits) {
@@ -189,37 +226,27 @@ export const handleHabitToggle = async (
       return;
     }
 
-    // В чеклисте может быть строка с остатком заморозок, а отметка могла
-    // начислить новую — пересобираем после её записи.
-    await streakSideEffects;
-
-    const habits = await getUserHabitsWithTodayStatus(user.id, timezoneOffset);
-    const todayHabits = habits.filter((h) => h.isDueToday);
-
     // Используем общий сборщик — тогда trigger'ы / overlay'и / варьируемые
     // intro работают и здесь, а не только при первичной отправке reminder'а.
-    const message = await buildEveningReminder(user.id, timezoneOffset, todayHabits);
+    const message = await buildEveningReminder(user.id, timezoneOffset, dueHabits);
 
     await safeEditMessage(ctx, message, {
       parse_mode: 'Markdown',
-      reply_markup: createEveningChecklistKeyboard(todayHabits),
+      reply_markup: createEveningChecklistKeyboard(dueHabits),
     });
     return;
   }
 
-  await showHabitsList(ctx, date);
+  await showHabitsList(ctx, targetDate);
 };
 
 /**
  * Side-effects после успешной отметки привычки:
- * - refund freeze если backdated день был frozen
  * - milestone-поздравления (per-habit + overall streak)
  * - earn freeze если overall streak достиг очередного 5-day чекпоинта
  *
- * Порядок важен: refund сначала меняет state (freezeCount++, FreezeUsage
- * удаляется), затем пересчёт стрика читает уже обновлённое состояние. Если
- * вызывать в обратном порядке — earn/milestone могли бы триггериться на
- * "старом" свежем стрике и пропустить retroactive milestone от backdated.
+ * Заморозку за отмеченный день к этому моменту уже вернул markHabit, поэтому
+ * стрик считается по обновлённому состоянию.
  *
  * Fire-and-forget из основного callback'а — ошибки логируются, не блокируют UX.
  */
@@ -234,13 +261,6 @@ const processStreakSideEffects = async (
   dayCompleted: boolean
 ): Promise<void> => {
   try {
-    // Refund freeze, если отметка не на сегодня и этот день был покрыт
-    // freeze'ом. refundFreeze идемпотентен — no-op если FreezeUsage не было
-    // (так что для будущих дат это безопасно).
-    if (targetDate !== todayDate) {
-      await refundFreeze(userId, targetDate);
-    }
-
     // Earn-freeze считаем на todayDate (не targetDate) намеренно: freeze
     // выдаётся за «сегодняшний» стрик, чтобы backdated отметка не выдала
     // freeze за давний пройденный milestone. Milestone-уведомление наоборот
@@ -281,7 +301,7 @@ const processStreakSideEffects = async (
         // добавят непарный * или _.
         await ctx.api.sendMessage(telegramId.toString(), text);
       } catch (err) {
-        console.error('[freeze] failed to send earned notification:', err);
+        logError('[freeze] failed to send earned notification:', err);
       }
     }
 
@@ -293,7 +313,7 @@ const processStreakSideEffects = async (
       perHabit: dayCompleted,
     });
   } catch (err) {
-    console.error('[streak] processStreakSideEffects failed:', err);
+    logError('[streak] processStreakSideEffects failed:', err);
   }
 };
 

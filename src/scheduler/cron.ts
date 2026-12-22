@@ -4,6 +4,7 @@ import { BotContext } from '../types/index.js';
 import { checkAndSendReminders, checkAndSendHabitReminders, resetBlockedTracking, autoApplyFreezesForMissedDays } from '../services/reminderService.js';
 import { takeDailySnapshot, getDailyReport } from '../services/analyticsService.js';
 import { sendAdminMessage } from '../services/feedbackTransport.js';
+import { logError } from '../utils/log.js';
 
 /**
  * Планировщик задач для отправки напоминаний и аналитики
@@ -71,7 +72,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
       await checkAndSendReminders(bot, 'evening');
       await checkAndSendHabitReminders(bot);
     } catch (error) {
-      console.error('Ошибка в планировщике напоминаний:', error);
+      logError('Ошибка в планировщике напоминаний:', error);
     } finally {
       isRunning = false;
     }
@@ -85,7 +86,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
       const message = formatDailyReportMessage(report);
       await sendAdminMessage(message, { parse_mode: 'Markdown' });
     } catch (error) {
-      console.error('[analytics] Ошибка ежедневного снапшота:', error);
+      logError('[analytics] Ошибка ежедневного снапшота:', error);
     }
   });
 
@@ -97,7 +98,7 @@ export const startScheduler = (bot: Bot<BotContext>): void => {
     try {
       await autoApplyFreezesForMissedDays();
     } catch (error) {
-      console.error('[freeze-cron] Ошибка авто-применения freeze:', error);
+      logError('[freeze-cron] Ошибка авто-применения freeze:', error);
     }
   });
 

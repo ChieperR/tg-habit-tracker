@@ -21,7 +21,7 @@ vi.mock('../db/index.js', () => ({
 describe('createHabit', () => {
   it('сколько раз в день: по умолчанию 1, больше максимума не бывает', async () => {
     calls.create.length = 0;
-    const base = { name: 'Таблетки', emoji: '💊', frequencyType: 'daily' as const, userId: 1 };
+    const base = { name: 'Таблетки', emoji: '💊', frequencyType: 'daily' as const, timezoneOffset: 180, userId: 1 };
     await createHabit(base);
     await createHabit({ ...base, timesPerDay: 2 });
     await createHabit({ ...base, timesPerDay: 9 });

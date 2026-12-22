@@ -1,14 +1,14 @@
-import { Habit, HabitLog, HabitReminder } from '@prisma/client';
-import { format } from 'date-fns';
+import { Habit, HabitLog, HabitReminder, Prisma } from '@prisma/client';
 import { prisma } from '../db/index.js';
 import { CreateHabitInput, FrequencyType, HabitWithTodayStatus } from '../types/index.js';
 import {
+  getCreatedDate,
   getTodayDate,
   isHabitDueToday,
-  isHabitDueOnDate,
   getCurrentMinutesInTimezone,
   DEFAULT_TIMEZONE_OFFSET,
 } from '../utils/date.js';
+import { refundFreeze } from './streak/freezeService.js';
 import { MAX_HABIT_REMINDERS, initialLastSentDate, nowInTimezone, sortTimes } from './reminder/habitReminderSlots.js';
 
 /**
@@ -30,6 +30,7 @@ export const createHabit = async (input: CreateHabitInput): Promise<Habit> => {
       frequencyDays: input.frequencyDays ?? 1,
       weekdays: input.weekdays ?? null,
       timesPerDay: Math.min(Math.max(Math.trunc(input.timesPerDay ?? 1), 1), MAX_TIMES_PER_DAY),
+      createdDate: getTodayDate(input.timezoneOffset),
       userId: input.userId,
     },
   });
@@ -135,6 +136,37 @@ export type MarkResult = {
   previousCount: number;
   /** Нажатие что-то изменило */
   changed: boolean;
+  /** Это же нажатие уже записано раньше (повторная доставка) */
+  repeated: boolean;
+};
+
+/** Одно нажатие на отметку. */
+export type MarkInput = {
+  habitId: number;
+  /** Владелец привычки */
+  userId: number;
+  /** Сколько раз в день сейчас у привычки */
+  timesPerDay: number;
+  /** За какой день (YYYY-MM-DD) */
+  date: string;
+  mode?: MarkMode;
+  /** update_id нажатия */
+  updateId: number;
+};
+
+/** Сколько помнить обработанные нажатия: Telegram хранит недоставленные обновления не дольше суток. */
+const PROCESSED_UPDATE_TTL_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * Запоминает обновление в той же транзакции, что и его результат.
+ * @returns false, если обновление уже обработано
+ */
+const claimUpdate = async (tx: Prisma.TransactionClient, updateId: number): Promise<boolean> => {
+  const id = BigInt(updateId);
+  if (await tx.processedUpdate.findUnique({ where: { id } })) return false;
+  await tx.processedUpdate.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - PROCESSED_UPDATE_TTL_MS) } } });
+  await tx.processedUpdate.create({ data: { id, createdAt: new Date() } });
+  return true;
 };
 
 /**
@@ -150,46 +182,38 @@ export const nextMarkCount = (current: number, target: number, mode: MarkMode): 
 };
 
 /**
- * Ставит или снимает одну отметку привычки за дату (по умолчанию — сегодня).
- * Сколько нужно за день, фиксируется в логе при первой отметке дня
- * (`target` = timesPerDay привычки), поэтому смена числа раз не переписывает
- * прошлые дни.
- * @param habitId - ID привычки
- * @param timesPerDay - Сколько раз в день сейчас у привычки
- * @param timezoneOffset - Смещение часового пояса
- * @param date - Дата YYYY-MM-DD; если не передана — сегодня
- * @param mode - Вид нажатия (см. MarkMode)
+ * Ставит или снимает одну отметку привычки за дату. Сколько нужно за день,
+ * фиксируется в логе при первой отметке дня (`target` = timesPerDay привычки),
+ * поэтому смена числа раз не переписывает прошлые дни.
+ *
+ * Если день был закрыт заморозкой, она возвращается вместе с отметкой.
+ *
+ * Повторная доставка того же нажатия ничего не меняет: вид нажатия `cycle`
+ * иначе снял бы только что поставленную отметку.
  */
-export const markHabit = async (
-  habitId: number,
-  timesPerDay: number,
-  timezoneOffset: number = 180,
-  date?: string,
-  mode: MarkMode = 'cycle'
-): Promise<MarkResult> => {
-  const targetDate = date ?? getTodayDate(timezoneOffset);
+export const markHabit = async (input: MarkInput): Promise<MarkResult> => {
+  const { habitId, userId, timesPerDay, date, mode = 'cycle', updateId } = input;
   // Чтение и запись в одной транзакции: два быстрых нажатия не теряют отметку.
   return prisma.$transaction(async (tx): Promise<MarkResult> => {
     const existing = await tx.habitLog.findUnique({
-      where: { habitId_date: { habitId, date: targetDate } },
+      where: { habitId_date: { habitId, date } },
     });
     const target = existing?.target ?? timesPerDay;
     const current = existing?.count ?? 0;
     const wasCompleted = existing?.completed ?? false;
+    const unchanged = { count: current, target, completed: wasCompleted, wasCompleted, previousCount: current, changed: false };
+    if (!(await claimUpdate(tx, updateId))) return { ...unchanged, repeated: true };
+
     const count = nextMarkCount(current, target, mode);
     const completed = count >= target;
-    if (existing && count === current && completed === wasCompleted) {
-      return { count, target, completed, wasCompleted, previousCount: current, changed: false };
-    }
-    if (!existing && count === 0) {
-      return { count, target, completed: false, wasCompleted, previousCount: current, changed: false };
-    }
+    if (count === current && completed === wasCompleted) return { ...unchanged, repeated: false };
     await tx.habitLog.upsert({
-      where: { habitId_date: { habitId, date: targetDate } },
-      create: { habitId, date: targetDate, count, target, completed },
+      where: { habitId_date: { habitId, date } },
+      create: { habitId, date, count, target, completed },
       update: { count, completed, markedAt: new Date() },
     });
-    return { count, target, completed, wasCompleted, previousCount: current, changed: true };
+    if (count > 0) await refundFreeze(tx, userId, date);
+    return { count, target, completed, wasCompleted, previousCount: current, changed: true, repeated: false };
   });
 };
 
@@ -234,66 +258,11 @@ export const setHabitTimesPerDay = async (
  */
 export const getUserHabitsWithTodayStatus = async (
   userId: number,
-  timezoneOffset: number = 180
-): Promise<HabitWithTodayStatus[]> => {
-  const today = getTodayDate(timezoneOffset);
-  
-  const habits = await prisma.habit.findMany({
-    where: { userId, isActive: true },
-    include: {
-      logs: {
-        where: { date: today },
-        take: 1,
-      },
-      reminders: { select: { time: true }, orderBy: { time: 'asc' } },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  // Получаем последние выполнения для определения isDueToday
-  const habitsWithDueStatus = await Promise.all(
-    habits.map(async (habit) => {
-      const lastCompleted = await prisma.habitLog.findFirst({
-        where: { habitId: habit.id, completed: true },
-        orderBy: { date: 'desc' },
-      });
-
-      const completedToday = habit.logs[0]?.completed ?? false;
-      const frequencyType = habit.frequencyType as FrequencyType;
-      
-      // Если привычка уже выполнена сегодня — она всегда isDueToday,
-      // независимо от интервала (иначе после отметки показывалась бы с 💤)
-      const isDueToday = completedToday || isHabitDueToday({
-        frequencyType,
-        frequencyDays: habit.frequencyDays,
-        weekdays: habit.weekdays,
-        lastCompletedDate: lastCompleted?.date ?? null,
-        todayDate: today,
-      });
-
-      return {
-        id: habit.id,
-        name: habit.name,
-        emoji: habit.emoji,
-        frequencyType,
-        frequencyDays: habit.frequencyDays,
-        weekdays: habit.weekdays,
-        completedToday,
-        isDueToday,
-        timesPerDay: habit.timesPerDay,
-        doneCount: habit.logs[0]?.count ?? 0,
-        targetToday: habit.logs[0]?.target ?? habit.timesPerDay,
-        reminderTimes: habit.reminders.map((r) => r.time),
-      };
-    })
-  );
-
-  return habitsWithDueStatus;
-};
+  timezoneOffset: number = DEFAULT_TIMEZONE_OFFSET
+): Promise<HabitWithTodayStatus[]> => getUserHabitsWithDateStatus(userId, getTodayDate(timezoneOffset));
 
 /**
- * Получает привычки пользователя со статусом на произвольную дату.
- * Использует isHabitDueOnDate (по расписанию) вместо isHabitDueToday.
+ * Получает привычки пользователя со статусом на произвольную дату
  * @param userId - ID пользователя в БД
  * @param date - Целевая дата (YYYY-MM-DD)
  * @returns Массив привычек со статусом на указанную дату
@@ -314,27 +283,27 @@ export const getUserHabitsWithDateStatus = async (
     orderBy: { createdAt: 'asc' },
   });
 
-  const habitsWithStatus = await Promise.all(
+  return Promise.all(
     habits.map(async (habit) => {
-      const firstCompleted = await prisma.habitLog.findFirst({
-        where: { habitId: habit.id, completed: true },
-        orderBy: { date: 'asc' },
+      const lastCompleted = await prisma.habitLog.findFirst({
+        where: { habitId: habit.id, completed: true, date: { lt: date } },
+        orderBy: { date: 'desc' },
       });
 
       const completed = habit.logs[0]?.completed ?? false;
       const frequencyType = habit.frequencyType as FrequencyType;
-      const habitCreatedDate = format(habit.createdAt, 'yyyy-MM-dd');
-      const referenceDate = firstCompleted?.date ?? habitCreatedDate;
-
-      const isDue = date < habitCreatedDate
-        ? false
-        : completed || isHabitDueOnDate({
+      // Выполненная в этот день привычка — всегда «нужна», независимо от
+      // интервала (иначе после отметки показывалась бы с 💤).
+      const isDue =
+        date >= getCreatedDate(habit) &&
+        (completed ||
+          isHabitDueToday({
             frequencyType,
             frequencyDays: habit.frequencyDays,
             weekdays: habit.weekdays,
-            referenceDate,
-            dateStr: date,
-          });
+            lastCompletedDate: lastCompleted?.date ?? null,
+            todayDate: date,
+          }));
 
       return {
         id: habit.id,
@@ -352,8 +321,6 @@ export const getUserHabitsWithDateStatus = async (
       };
     })
   );
-
-  return habitsWithStatus;
 };
 
 /**

@@ -7,19 +7,19 @@ import {
   parseTime,
   getTodayDate,
   isHabitDueToday,
-  getCurrentMinutesInTimezone,
+  getCreatedDate,
   DEFAULT_TIMEZONE_OFFSET,
   getPrevDate,
 } from '../../utils/date.js';
 import { serializeCallback } from '../../utils/callback.js';
 import { trackEvent } from '../analyticsService.js';
 import { sendMorningReminder, sendEveningReminder } from './senders.js';
-import { handleDeliveryError, isNetworkError } from './delivery.js';
+import { canSendNow, handleDeliveryError, isTemporaryError, postponeDelivery, reminderKey, settleDelivery } from './delivery.js';
 import { buildPerHabitReminder } from './textBuilder.js';
 import { nowInTimezone, pickPendingSlots } from './habitReminderSlots.js';
 import { formatDayProgress } from '../../utils/format.js';
-import { shouldAutoApplyFreeze, type StreakHabit, type StreakHabitLog, type StreakFreezeUsage } from '../streak/calculator.js';
-import { autoSpendFreeze } from '../streak/freezeService.js';
+import { settleMissedYesterday } from '../streak/freezeService.js';
+import { logError } from '../../utils/log.js';
 
 /**
  * Проверяет и отправляет утренние/вечерние напоминания всем пользователям.
@@ -35,14 +35,14 @@ export const checkAndSendReminders = async (
 
   for (const user of users) {
     const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
-    const todayDate = getTodayDate(timezoneOffset);
+    const { today: todayDate, minutes: currentTimeInMinutes } = nowInTimezone(timezoneOffset);
 
     // Проверяем, отправляли ли уже сегодня
     const lastReminderDate = type === 'morning'
       ? user.lastMorningReminderDate
       : user.lastEveningReminderDate;
 
-    if (lastReminderDate === todayDate) {
+    if (lastReminderDate === todayDate || !canSendNow(reminderKey(type, user.id), todayDate, currentTimeInMinutes)) {
       continue;
     }
 
@@ -50,7 +50,6 @@ export const checkAndSendReminders = async (
       type === 'morning' ? user.morningTime : user.eveningTime
     );
 
-    const currentTimeInMinutes = getCurrentMinutesInTimezone(timezoneOffset);
     const targetTimeInMinutes = targetHours * 60 + targetMinutes;
 
     if (currentTimeInMinutes >= targetTimeInMinutes) {
@@ -82,7 +81,7 @@ export const checkAndSendReminders = async (
  * У привычки может быть несколько времён: каждое срабатывает раз в день, если
  * привычка сегодня по расписанию и ещё не отмечена. Если наступило сразу
  * несколько времён (бот лежал), уходит одно сообщение, все они помечаются.
- * При сетевой ошибке времена не помечаются — следующий тик повторит отправку.
+ * При временном сбое времена не помечаются — отправка повторится (см. postponeDelivery).
  */
 export const checkAndSendHabitReminders = async (
   bot: Bot<BotContext>
@@ -92,11 +91,14 @@ export const checkAndSendHabitReminders = async (
   for (const habit of habits) {
     const timezoneOffset = habit.user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
     const { today: todayDate, minutes: nowMinutes } = nowInTimezone(timezoneOffset);
+    if (todayDate < getCreatedDate(habit)) continue;
+    const key = reminderKey('habit', habit.id);
+    if (!canSendNow(key, todayDate, nowMinutes)) continue;
     const pending = pickPendingSlots(habit.reminders, nowMinutes, todayDate);
     if (pending.length === 0) continue;
 
     const lastCompletedLog = await prisma.habitLog.findFirst({
-      where: { habitId: habit.id, completed: true },
+      where: { habitId: habit.id, completed: true, date: { lt: todayDate } },
       orderBy: { date: 'desc' },
     });
 
@@ -129,6 +131,7 @@ export const checkAndSendHabitReminders = async (
         frequencyDays: habit.frequencyDays,
         weekdays: habit.weekdays,
         createdAt: habit.createdAt,
+        createdDate: habit.createdDate,
         isActive: habit.isActive,
         deletedDate: habit.deletedDate,
       },
@@ -142,15 +145,17 @@ export const checkAndSendHabitReminders = async (
         parse_mode: 'Markdown',
         reply_markup: keyboard,
       });
+      settleDelivery(key);
       void trackEvent(habit.userId, 'reminder_sent', { type: 'habit', habitId: habit.id, time: slotTime });
     } catch (error) {
-      if (isNetworkError(error)) {
-        console.warn(`[reminder] Сеть недоступна, напоминание привычки ${habit.id} повторю на следующем тике: ${(error as Error).message}`);
+      if (isTemporaryError(error)) {
+        postponeDelivery(key, todayDate, error);
         continue;
       }
+      settleDelivery(key);
       const handled = handleDeliveryError(error, habit.user.telegramId, habit.userId);
       if (!handled) {
-        console.error(`[reminder] Ошибка напоминания привычки ${habit.id} для ${habit.user.telegramId}:`, error);
+        logError(`[reminder] Ошибка напоминания привычки ${habit.id} для ${habit.user.telegramId}:`, error);
       }
     }
 
@@ -164,21 +169,11 @@ export const checkAndSendHabitReminders = async (
 };
 
 /**
- * Утренняя проверка freeze: для всех юзеров с активными привычками,
- * у которых вчера были due-привычки и ни одна не выполнена и день не покрыт
- * freeze, и в инвентаре есть freeze — автоматически списываем freeze.
- *
- * Идемпотентна: благодаря unique constraint `[userId, date]` на FreezeUsage,
- * повторный вызов на тот же день ничего не делает.
- *
- * Вызывается из cron раз в день, в утреннее окно (например 04:00..05:00).
+ * Проверка вчерашних пропусков у всех юзеров с привычками: тратит заморозку
+ * или сбрасывает earn-checkpoint (см. settleMissedYesterday). Повторный вызов
+ * за тот же день ничего не меняет. Вызывается из cron раз в час.
  */
 export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
-  // Один запрос на всех юзеров с активными привычками — habits/logs/freezes
-  // выбираются через include, группируются в памяти. Здесь же сбрасываем
-  // lastFreezeEarnStreakDay для юзеров, у которых стрик сломался (даже без
-  // freeze в инвентаре) — иначе после восстановления через backdating новый
-  // цикл из 5 дней не даст freeze (см. ревью пункт A).
   // Плюс юзеры, удалившие привычку за последние дни: вчера она ещё была в
   // списке, и пропуск по ней покрывается заморозкой как обычный.
   const recentDeletionFrom = getPrevDate(getPrevDate(getTodayDate(0)));
@@ -188,72 +183,13 @@ export const autoApplyFreezesForMissedDays = async (): Promise<void> => {
         some: { OR: [{ isActive: true }, { deletedDate: { gte: recentDeletionFrom } }] },
       },
     },
-    select: {
-      id: true,
-      timezoneOffset: true,
-      freezeEnabled: true,
-      freezeCount: true,
-      lastFreezeEarnStreakDay: true,
-      habits: {
-        select: {
-          id: true,
-          frequencyType: true,
-          frequencyDays: true,
-          weekdays: true,
-          createdAt: true,
-          isActive: true,
-          deletedDate: true,
-          logs: {
-            select: { habitId: true, date: true, completed: true, count: true, target: true },
-          },
-        },
-      },
-      freezeUsages: {
-        select: { date: true },
-      },
-    },
+    select: { id: true },
   });
 
   for (const user of users) {
-    const timezoneOffset = user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET;
-    const todayDate = getTodayDate(timezoneOffset);
-
-    const streakHabits: StreakHabit[] = user.habits.map((h) => ({
-      id: h.id,
-      frequencyType: h.frequencyType,
-      frequencyDays: h.frequencyDays,
-      weekdays: h.weekdays,
-      createdAt: h.createdAt,
-      isActive: h.isActive,
-      deletedDate: h.deletedDate,
-    }));
-    const streakLogs: StreakHabitLog[] = user.habits.flatMap((h) => h.logs);
-    const streakFreezes: StreakFreezeUsage[] = user.freezeUsages;
-
-    const willMiss = shouldAutoApplyFreeze(streakHabits, streakLogs, streakFreezes, todayDate);
-
-    if (willMiss) {
-      // Заморозка тратится только если юзер её не выключил. При выключенной
-      // заморозке пропуск честно обрывает стрик (заморозки копятся в фоне через
-      // earn, но не спендятся), поэтому падаем в ветку сброса checkpoint.
-      if (user.freezeEnabled && user.freezeCount > 0) {
-        const yesterdayStr = getPrevDate(todayDate);
-        await autoSpendFreeze(user.id, yesterdayStr).catch((err) => {
-          console.error(`[freeze-cron] Ошибка списания freeze для юзера ${user.id}:`, err);
-        });
-      } else if (user.lastFreezeEarnStreakDay > 0) {
-        // Стрик сломан без покрытия freeze'ом — сбрасываем earn-checkpoint,
-        // чтобы юзер при возвращении мог снова заработать freeze.
-        await prisma.user
-          .update({
-            where: { id: user.id },
-            data: { lastFreezeEarnStreakDay: 0 },
-          })
-          .catch((err) => {
-            console.error(`[freeze-cron] Ошибка сброса checkpoint для юзера ${user.id}:`, err);
-          });
-      }
-    }
+    await settleMissedYesterday(user.id).catch((err) => {
+      logError(`[freeze-cron] Ошибка проверки пропуска для юзера ${user.id}:`, err);
+    });
   }
 };
 

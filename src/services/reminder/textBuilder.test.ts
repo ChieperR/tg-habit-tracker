@@ -19,7 +19,7 @@ vi.mock('../../db/index.js', () => ({
           frequencyType: 'daily',
           frequencyDays: 1,
           weekdays: null,
-          createdAt: new Date('2026-11-01T00:00:00Z'),
+          createdAt: new Date('2026-11-01T00:00:00Z'), createdDate: null,
           isActive: true,
           deletedDate: null,
         },

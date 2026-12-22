@@ -27,7 +27,7 @@ const daily = (id: number, createdAt: string, isActive = true, deletedDate: stri
   frequencyType: 'daily',
   frequencyDays: 1,
   weekdays: null,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate,
 });
@@ -37,7 +37,7 @@ const weekly = (id: number, createdAt: string, weekdays: string, isActive = true
   frequencyType: 'weekdays',
   frequencyDays: 1,
   weekdays,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate: null,
 });
@@ -47,7 +47,7 @@ const interval = (id: number, createdAt: string, days: number, isActive = true):
   frequencyType: 'interval',
   frequencyDays: days,
   weekdays: null,
-  createdAt: toDate(createdAt),
+  createdAt: toDate(createdAt), createdDate: null,
   isActive,
   deletedDate: null,
 });
@@ -103,11 +103,42 @@ describe('isHabitDue', () => {
     expect(isHabitDue(h, '2026-01-06', [])).toBe(false); // Tue
   });
 
-  it('interval — due по кратности от referenceDate', () => {
+  it('interval — считается от последнего выполнения', () => {
     const h = interval(1, '2026-01-01', 3);
-    expect(isHabitDue(h, '2026-01-01', [], '2026-01-01')).toBe(true);
-    expect(isHabitDue(h, '2026-01-04', [], '2026-01-01')).toBe(true);
-    expect(isHabitDue(h, '2026-01-03', [], '2026-01-01')).toBe(false);
+    const logs = [log(1, '2026-01-01'), log(1, '2026-01-05')];
+    expect(isHabitDue(h, '2026-01-04', logs)).toBe(true);
+    expect(isHabitDue(h, '2026-01-07', logs)).toBe(false);
+    expect(isHabitDue(h, '2026-01-08', logs)).toBe(true);
+  });
+});
+
+describe('раз в три дня на стыке лет', () => {
+  const h = interval(1, '2026-12-01', 3);
+
+  it('серия продолжается после выполнения со сдвигом, выходной 31 декабря её не рвёт', () => {
+    const logs = [log(1, '2026-12-29'), log(1, '2027-01-01')];
+    expect(calculatePerHabitStreak(h, logs, [], '2027-01-01')).toBe(2);
+    expect(calculatePerHabitStreak(h, logs, [], '2027-01-03', { lenientToday: true })).toBe(2);
+    expect(calculatePerHabitMaxStreak(h, logs, [], '2027-01-03')).toBe(2);
+    expect(shouldAutoApplyFreeze([h], logs, [], '2027-01-01')).toBe(false);
+  });
+
+  it('выполнение раньше срока продлевает серию', () => {
+    const logs = [log(1, '2026-12-29'), log(1, '2026-12-31'), log(1, '2027-01-03')];
+    expect(calculatePerHabitStreak(h, logs, [], '2027-01-03')).toBe(3);
+  });
+
+  it('пропуск в срок обрывает серию, следующее выполнение начинает новую', () => {
+    const logs = [log(1, '2026-12-25'), log(1, '2026-12-29'), log(1, '2027-01-01')];
+    expect(calculatePerHabitStreak(h, logs, [], '2027-01-01')).toBe(2);
+    expect(calculatePerHabitStreak(h, logs, [freeze('2026-12-28')], '2027-01-01')).toBe(4);
+  });
+
+  it('общий стрик: дни между выполнениями нейтральны, просроченный день — пропуск', () => {
+    const logs = [log(1, '2026-12-29'), log(1, '2027-01-01')];
+    expect(calculateOverallStreak([h], logs, [], '2027-01-03')).toBe(2);
+    expect(calculateOverallStreak([h], logs, [], '2027-01-04')).toBe(0);
+    expect(countConsecutiveMissedDays([h], logs, [], '2027-01-06')).toBe(2);
   });
 });
 

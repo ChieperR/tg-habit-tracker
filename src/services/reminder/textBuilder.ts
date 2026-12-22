@@ -95,6 +95,7 @@ const loadEvaluatorContext = async (
     frequencyDays: h.frequencyDays,
     weekdays: h.weekdays,
     createdAt: h.createdAt,
+    createdDate: h.createdDate,
     isActive: h.isActive,
     deletedDate: h.deletedDate,
   }));
@@ -371,7 +372,7 @@ export const buildEveningReminder = async (
 export const buildPerHabitReminder = async (
   userId: number,
   timezoneOffset: number,
-  habit: { id: number; name: string; emoji: string; frequencyType: string; frequencyDays: number; weekdays: string | null; createdAt: Date; isActive: boolean; deletedDate: string | null },
+  habit: { id: number; name: string; emoji: string; frequencyType: string; frequencyDays: number; weekdays: string | null; createdAt: Date; createdDate: string | null; isActive: boolean; deletedDate: string | null },
   slotTime?: string
 ): Promise<string> => {
   const todayDate = getTodayDate(timezoneOffset);
@@ -387,6 +388,7 @@ export const buildPerHabitReminder = async (
     frequencyDays: habit.frequencyDays,
     weekdays: habit.weekdays,
     createdAt: habit.createdAt,
+    createdDate: habit.createdDate,
     isActive: habit.isActive,
     deletedDate: habit.deletedDate,
   };
