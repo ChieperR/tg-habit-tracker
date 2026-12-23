@@ -110,50 +110,75 @@ export const tryEarnFreezes = async (
   });
 };
 
+/** Что записать за вчерашний пропуск: потратить заморозку или сбросить earn-checkpoint. */
+type MissedDayAction = { kind: 'spend'; date: string } | { kind: 'reset' };
+
+/**
+ * Решает, что записать за вчерашний пропуск юзера.
+ * @param db Клиент базы или транзакция
+ * @param userId ID юзера в БД
+ * @returns null — вчера не пропущено или записывать нечего
+ */
+const getMissedDayAction = async (
+  db: Prisma.TransactionClient,
+  userId: number
+): Promise<MissedDayAction | null> => {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: {
+      timezoneOffset: true,
+      freezeEnabled: true,
+      freezeCount: true,
+      lastFreezeEarnStreakDay: true,
+      habits: {
+        select: {
+          id: true,
+          frequencyType: true,
+          frequencyDays: true,
+          weekdays: true,
+          createdAt: true,
+          createdDate: true,
+          isActive: true,
+          deletedDate: true,
+          logs: { select: { habitId: true, date: true, completed: true, count: true } },
+        },
+      },
+      freezeUsages: { select: { date: true } },
+    },
+  });
+  if (!user) return null;
+  const todayDate = getTodayDate(user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
+  const logs = user.habits.flatMap((h) => h.logs);
+  if (!shouldAutoApplyFreeze(user.habits, logs, user.freezeUsages, todayDate)) return null;
+
+  if (user.freezeEnabled && user.freezeCount > 0) return { kind: 'spend', date: getPrevDate(todayDate) };
+  return user.lastFreezeEarnStreakDay > 0 ? { kind: 'reset' } : null;
+};
+
 /**
  * Закрывает вчерашний пропуск юзера: тратит заморозку, а если её нет или она
  * выключена — сбрасывает earn-checkpoint, чтобы после обрыва стрика заморозку
  * можно было заработать снова.
  *
- * Отметки, запас и настройки читаются в той же транзакции: юзер мог отметить
- * вчерашний день, выключить заморозки или сменить пояс, пока шёл обход остальных.
+ * Решение принимается заново внутри транзакции: юзер мог отметить вчерашний
+ * день, выключить заморозки или сменить пояс, пока шёл обход остальных.
+ *
+ * Транзакция открывается, только когда есть что записать. Prisma начинает её с
+ * BEGIN IMMEDIATE, то есть занимает SQLite на запись даже ради чтения. Две
+ * параллельные записи, которые ждут базу, занимают все потоки движка (их
+ * столько же, сколько ядер), и транзакция не может закрыться до таймаута.
  *
  * @param userId ID юзера в БД
  */
 export const settleMissedYesterday = async (userId: number): Promise<void> => {
-  await prisma.$transaction(async (tx) => {
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: {
-        timezoneOffset: true,
-        freezeEnabled: true,
-        freezeCount: true,
-        lastFreezeEarnStreakDay: true,
-        habits: {
-          select: {
-            id: true,
-            frequencyType: true,
-            frequencyDays: true,
-            weekdays: true,
-            createdAt: true,
-            createdDate: true,
-            isActive: true,
-            deletedDate: true,
-            logs: { select: { habitId: true, date: true, completed: true, count: true } },
-          },
-        },
-        freezeUsages: { select: { date: true } },
-      },
-    });
-    if (!user) return;
-    const todayDate = getTodayDate(user.timezoneOffset ?? DEFAULT_TIMEZONE_OFFSET);
-    const logs = user.habits.flatMap((h) => h.logs);
-    if (!shouldAutoApplyFreeze(user.habits, logs, user.freezeUsages, todayDate)) return;
+  if (!(await getMissedDayAction(prisma, userId))) return;
 
-    if (user.freezeEnabled && user.freezeCount > 0) {
-      await tx.user.update({ where: { id: userId }, data: { freezeCount: user.freezeCount - 1 } });
-      await tx.freezeUsage.create({ data: { userId, date: getPrevDate(todayDate), reason: 'auto_miss' } });
-    } else if (user.lastFreezeEarnStreakDay > 0) {
+  await prisma.$transaction(async (tx) => {
+    const action = await getMissedDayAction(tx, userId);
+    if (action?.kind === 'spend') {
+      await tx.user.update({ where: { id: userId }, data: { freezeCount: { decrement: 1 } } });
+      await tx.freezeUsage.create({ data: { userId, date: action.date, reason: 'auto_miss' } });
+    } else if (action?.kind === 'reset') {
       await tx.user.update({ where: { id: userId }, data: { lastFreezeEarnStreakDay: 0 } });
     }
   });

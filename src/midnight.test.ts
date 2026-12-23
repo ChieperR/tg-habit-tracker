@@ -125,6 +125,21 @@ describe('заморозка за день, который уже отмечен
     expect(await freezeCount(user.id)).toBe(1);
   });
 
+  it('отметка пришла между проверкой и списанием: день отмечен, заморозка цела', async () => {
+    setNow('2027-01-01T00:05');
+    const user = await addUser({ freezeCount: 1 });
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    const transaction = prisma.$transaction.bind(prisma);
+    const opened = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (run: Parameters<typeof transaction>[0]) => {
+      await mark(habit.id, '2026-12-31');
+      return transaction(run);
+    }) as never);
+    await autoApplyFreezesForMissedDays();
+    expect(opened).toHaveBeenCalledOnce();
+    expect(await frozen(user.id)).toEqual([]);
+    expect(await freezeCount(user.id)).toBe(1);
+  });
+
   it('отметка и списание одновременно: день отмечен, заморозка цела', async () => {
     setNow('2027-01-01T00:05');
     const user = await addUser({ freezeCount: 1 });
@@ -157,6 +172,32 @@ describe('заморозка за день, который уже отмечен
     expect(await frozen(user.id)).toEqual([]);
     expect(await freezeCount(user.id)).toBe(1);
     expect(text(calls, 'editMessageText').length).toBe(1);
+  });
+});
+
+describe('ежечасный обход не занимает базу на запись без нужды', () => {
+  it.each([
+    ['вчера пропущено, но заморозок и checkpoint нет', { freezeCount: 0 }, false],
+    ['вчера пропущено, заморозки выключены, checkpoint нет', { freezeCount: 1, freezeEnabled: false }, false],
+    ['вчера отмечено', { freezeCount: 1 }, true],
+  ])('%s — транзакция не открывается', async (_name, data, marked) => {
+    setNow('2027-01-01T04:00');
+    const user = await addUser(data);
+    const habit = await addHabit(user.id, '2026-12-01T12:00');
+    if (marked) await mark(habit.id, '2026-12-31');
+    const opened = vi.spyOn(prisma, '$transaction');
+    await autoApplyFreezesForMissedDays();
+    expect(opened).not.toHaveBeenCalled();
+    expect(await freezeCount(user.id)).toBe(data.freezeCount);
+  });
+
+  it('пропущено, заморозок нет, checkpoint есть — сбрасывается', async () => {
+    setNow('2027-01-01T04:00');
+    const user = await addUser({ freezeCount: 0 });
+    await addHabit(user.id, '2026-12-01T12:00');
+    await prisma.user.update({ where: { id: user.id }, data: { lastFreezeEarnStreakDay: 5 } });
+    await autoApplyFreezesForMissedDays();
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).lastFreezeEarnStreakDay).toBe(0);
   });
 });
 
