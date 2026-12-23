@@ -234,6 +234,7 @@ Model fields in schema: use `///` triple-slash comments (Prisma convention)
 - Use the singleton from `src/db/index.ts` (`import { prisma } from '../db/index.js'`)
 - Never instantiate `new PrismaClient()` elsewhere
 - Use `upsert` for HabitLog (unique constraint `[habitId, date]`)
+- `$transaction(async (tx) => …)` сразу занимает SQLite на запись (BEGIN IMMEDIATE), даже если внутри только чтение. Открывай её, только когда есть что записать, и не держи внутри ничего, кроме запросов к базе
 
 ### Error Handling
 - Bot handlers: wrap in try/catch, send user-friendly message on error
